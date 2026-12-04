@@ -2,15 +2,14 @@
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { getSetting } from '../db.js';
-import { loadItem } from './items.js';
+import { loadStockCatalog } from '../stock-catalog.js';
 
 export function registerOffline(router, db, publicDir) {
   // المواد التي لها رصيد مع تشغيلاتها، كما يعيدها /api/items/:id، ليبيع منها الصيدلاني بلا اتصال.
   router.get('/api/offline/catalog', () => {
-    const ids = db.prepare('SELECT DISTINCT l.item_id AS id FROM lots l JOIN items i ON i.id = l.item_id WHERE l.qty_base > 0 AND i.is_active = 1').all();
     return {
       at: new Date().toISOString(),
-      items: ids.map((r) => loadItem(db, r.id)),
+      items: loadStockCatalog(db),
       lookups: {
         taxes: db.prepare('SELECT * FROM tax_rates ORDER BY rate_pct').all(), categories: [], shelves: [], scientific_names: [],
         suppliers: db.prepare('SELECT * FROM suppliers ORDER BY name').all(),

@@ -2,7 +2,7 @@ import { canSeeCost } from '../context.js';
 import { audit, getSetting, setSetting, tx } from '../db.js';
 import { bad, notFound, intParam, readJson } from '../http.js';
 
-const LIST_SQL = `
+export const LIST_SQL = `
   SELECT i.id, i.code, i.name, i.cost_fils, i.sale_fils, i.strips_per_box, i.pills_per_strip,
          i.reorder_level, i.is_active, i.is_controlled, i.is_service,
          sn.name AS scientific_name, c.name AS category_name, sh.name AS shelf_name,
@@ -31,7 +31,7 @@ export function stockText(qtyBase, perBox) {
 }
 
 // الرصيد بالعلب من الكمية بالوحدة الأساسية.
-function withStock(row) {
+export function withStock(row) {
   const perBox = Math.max(1, row.strips_per_box) * Math.max(1, row.pills_per_strip);
   return { ...row, stock_boxes: row.qty_base / perBox, stock_text: stockText(row.qty_base, perBox) };
 }

@@ -1,6 +1,7 @@
 import { currentUserName } from './context.js';
 import { createReadStream, statSync } from 'node:fs';
 import { extname, join, normalize, sep } from 'node:path';
+import { createGzip, constants as zlibConstants } from 'node:zlib';
 
 // خطأ يُعاد للمستخدم برسالة عربية واضحة ورمز حالة.
 export class HttpError extends Error {
@@ -77,10 +78,27 @@ export async function readJson(req, limit = 1_000_000) {
 
 export function sendJson(res, status, body) {
   const data = JSON.stringify(body);
-  res.writeHead(status, {
+  const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-  });
+  };
+  const encoding = String(res.req?.headers['accept-encoding'] || '').split(',')
+    .map((entry) => entry.trim().split(';')).find(([name]) => name.toLowerCase() === 'gzip');
+  const quality = encoding?.slice(1).find((part) => part.trim().startsWith('q='));
+  const acceptsGzip = !!encoding && (!quality || Number(quality.trim().slice(2)) > 0);
+  if (status === 200 && res.req?.method === 'GET' && Buffer.byteLength(data || '') >= 4096) {
+    headers.Vary = 'Accept-Encoding';
+    if (acceptsGzip) {
+      res.writeHead(status, { ...headers, 'Content-Encoding': 'gzip' });
+      const compressed = createGzip({ level: zlibConstants.Z_BEST_SPEED });
+      compressed.on('error', () => res.destroy());
+      res.once('close', () => compressed.destroy());
+      compressed.pipe(res);
+      compressed.end(data);
+      return;
+    }
+  }
+  res.writeHead(status, headers);
   res.end(data);
 }
 

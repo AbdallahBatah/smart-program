@@ -244,7 +244,7 @@ async function boot() {
   }
   tickClock();
   setInterval(tickClock, 60_000);
-  if (!window.__DEMO__) { initOffline(); drawNet(); }
+  if (!window.__DEMO__) drawNet();
   enableTableTools();
   window.addEventListener('hashchange', render);
   document.getElementById('help-btn').addEventListener('click', () => openHelp(currentRoute));
@@ -254,7 +254,10 @@ async function boot() {
   });
   // بعد كل عملية ناجحة تتغير أرصدة وتواريخ، فتُحدَّث التنبيهات.
   onNotification(() => { if (notifications[0]?.kind === 'success') refreshAlerts(); });
-  render().catch((err) => toast(err.message, 'error'));
+  render().catch((err) => toast(err.message, 'error')).finally(() => {
+    // Load the visible screen before fetching the larger offline catalogue.
+    if (!window.__DEMO__) initOffline();
+  });
 }
 
 boot();

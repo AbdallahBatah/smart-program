@@ -14,3 +14,9 @@ Do not assume a failed publish left the production schema unchanged or transferr
 **Why:** A cutover created the PostgreSQL schema before promotion failed, while its tables remained empty and the previous SQLite deployment continued serving. The startup guard correctly refused the empty replacement.
 
 **How to apply:** Check production table existence and record counts separately, preserve the empty-production guard, and confirm the Publish data-copy setting rather than retrying schema-only publishing.
+
+Validate startup performance using pharmacy-sized data, not only small correctness fixtures.
+
+**Why:** The old offline preload looked functional in small tests but repeated per-item detail queries across the full stock list, delaying unrelated requests on the synchronous server. This affected both the old SQLite deployment and the PostgreSQL replacement.
+
+**How to apply:** Include background synchronization in startup measurements, check how query counts grow with stock size, and verify that optional preloads do not precede the visible page's required data.

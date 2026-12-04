@@ -36,6 +36,7 @@ async function kvSet(key, value) {
 }
 
 let catalogTimer = null;
+let catalogRequest = null;
 const changed = () => window.dispatchEvent(new CustomEvent('offline-change'));
 const stockText = (qtyBase, perBox) => { const b = Math.floor(qtyBase / perBox); const u = qtyBase % perBox; return u ? (b + u / 1000).toFixed(3) : String(b); };
 const perBoxOf = (item) => Math.max(1, item.strips_per_box) * Math.max(1, item.pills_per_strip);
@@ -74,15 +75,19 @@ export function noteOnline(method, path, data) {
 // يحدّث النسخة المحلية للمواد ذات الرصيد.
 export async function refreshCatalog() {
   if (!enabled()) return;
-  try {
-    const res = await fetch('/api/offline/catalog');
-    if (!res.ok) return;
-    const data = await res.json();
-    await kvSet('catalog', data);
-    offlineState.catalogAt = data.at;
-    offlineState.items = data.items.length;
-    changed();
-  } catch { /* بلا اتصال: تبقى النسخة السابقة */ }
+  if (catalogRequest) return catalogRequest;
+  catalogRequest = (async () => {
+    try {
+      const res = await fetch('/api/offline/catalog');
+      if (!res.ok) return;
+      const data = await res.json();
+      await kvSet('catalog', data);
+      offlineState.catalogAt = data.at;
+      offlineState.items = data.items.length;
+      changed();
+    } catch { /* بلا اتصال: تبقى النسخة السابقة */ }
+  })();
+  try { return await catalogRequest; } finally { catalogRequest = null; }
 }
 
 // ---------- بلا اتصال: الرد من النسخة المحلية ----------
