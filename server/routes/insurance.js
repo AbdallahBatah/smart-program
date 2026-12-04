@@ -21,7 +21,7 @@ export function registerInsurance(router, db) {
     const b = await readJson(req);
     const name = String(b.name ?? '').trim();
     if (!name) throw bad('اكتب اسم شركة التأمين', 'name');
-    if (one('SELECT 1 FROM insurance_companies WHERE name = ?', name)) throw bad('الشركة معرَّفة من قبل', 'name');
+    if (one('SELECT 1 FROM insurance_companies WHERE name = ? COLLATE NOCASE', name)) throw bad('الشركة معرَّفة من قبل', 'name');
     const id = Number(db.prepare('INSERT INTO insurance_companies (name, phone, notes) VALUES (?, ?, ?)').run(name, String(b.phone ?? '').trim() || null, String(b.notes ?? '').trim() || null).lastInsertRowid);
     // فئة افتراضية حتى تُستخدم الشركة فوراً.
     db.prepare("INSERT INTO insurance_classes (company_id, name, copay_pct) VALUES (?, 'عام', ?)").run(id, pct(b.copay_pct, 'نسبة التحمّل'));
@@ -33,7 +33,7 @@ export function registerInsurance(router, db) {
     const b = await readJson(req);
     const name = String(b.name ?? '').trim();
     if (!name) throw bad('اكتب اسم شركة التأمين', 'name');
-    if (one('SELECT 1 FROM insurance_companies WHERE name = ? AND id <> ?', name, id)) throw bad('الاسم مستخدم لشركة أخرى', 'name');
+    if (one('SELECT 1 FROM insurance_companies WHERE name = ? COLLATE NOCASE AND id <> ?', name, id)) throw bad('الاسم مستخدم لشركة أخرى', 'name');
     const r = db.prepare('UPDATE insurance_companies SET name = ?, phone = ?, notes = ?, is_active = ? WHERE id = ?').run(name, String(b.phone ?? '').trim() || null, String(b.notes ?? '').trim() || null, b.is_active === false ? 0 : 1, id);
     if (!r.changes) throw notFound('الشركة غير موجودة');
     return companies().find((c) => c.id === id);

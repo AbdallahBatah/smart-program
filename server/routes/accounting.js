@@ -3,14 +3,21 @@
 import { audit, tx, getSetting, setSetting } from '../db.js';
 import { bad, notFound, intParam, readJson } from '../http.js';
 import { currentUserName } from '../context.js';
+import { readFileSync } from 'node:fs';
+
+// Keep the ledger definition in one source. PostgreSQL uses a read-only CTE,
+// not a custom database view that could be omitted by Publish's schema diff.
+const LEDGER_SQL = readFileSync(new URL('../migrations/010-accounting.sql', import.meta.url), 'utf8')
+  .split('CREATE VIEW gl AS')[1].trim().replace(/;\s*$/, '');
 
 const OPENING_DATE = '2000-01-01';
 const TYPE = { 1: 'الأصول', 2: 'الخصوم', 3: 'حقوق الملكية', 4: 'الإيرادات', 5: 'التكاليف والمصاريف' };
 const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
 
 export function registerAccounting(router, db) {
-  const all = (sql, ...a) => db.prepare(sql).all(...a);
-  const one = (sql, ...a) => db.prepare(sql).get(...a);
+  const ledgerQuery = (sql) => db.dialect === 'postgres' && /\bFROM gl\b/i.test(sql) ? `WITH gl AS (${LEDGER_SQL}) ${sql}` : sql;
+  const all = (sql, ...a) => db.prepare(ledgerQuery(sql)).all(...a);
+  const one = (sql, ...a) => db.prepare(ledgerQuery(sql)).get(...a);
 
   // أسماء الحسابات: الثابتة والمضافة، وحساب لكل تصنيف مصروف (52xx).
   function accountNames() {

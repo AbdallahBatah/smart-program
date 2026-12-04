@@ -73,8 +73,8 @@ export function registerVouchers(router, db) {
         if (!source) throw notFound('فاتورة البيع الأصلية غير موجودة');
         // ما دفعه الزبون فعلاً قد يقل عن مجموع السطور (خصم على الفاتورة أو تحمّل تأمين في فواتير الأرشيف)،
         // فيُرد المبلغ بنسبة المدفوع لا بسعر القائمة.
-        const { lineSum } = db.prepare('SELECT COALESCE(SUM(total_fils), 0) AS lineSum FROM document_lines WHERE document_id = ?').get(source.id);
-        const paidFactor = lineSum > 0 ? Math.min(1, source.total_fils / lineSum) : 1;
+        const { line_sum } = db.prepare('SELECT COALESCE(SUM(total_fils), 0) AS line_sum FROM document_lines WHERE document_id = ?').get(source.id);
+        const paidFactor = line_sum > 0 ? Math.min(1, source.total_fils / line_sum) : 1;
         lines = body.lines.map((raw, i) => {
           const n = i + 1;
           const orig = db.prepare('SELECT * FROM document_lines WHERE id = ? AND document_id = ?').get(Number(raw.source_line_id), source.id);
@@ -136,7 +136,7 @@ export function registerVouchers(router, db) {
       db.prepare('INSERT INTO document_payments (document_id, method, amount_fils) VALUES (?, ?, ?)').run(docId, method, total);
       // نقاط الولاء التي كُسبت على الفاتورة تُسحب بنسبة ما أُرجع منها. حذف المرتجع يعيدها.
       if (source && source.total_fils > 0) {
-        const earned = db.prepare('SELECT patient_id, SUM(points) AS p FROM loyalty_moves WHERE document_id = ? AND points > 0').get(source.id);
+        const earned = db.prepare('SELECT patient_id, SUM(points) AS p FROM loyalty_moves WHERE document_id = ? AND points > 0 GROUP BY patient_id').get(source.id);
         if (earned?.p > 0) {
           const { taken } = db.prepare(`SELECT COALESCE(-SUM(m.points), 0) AS taken FROM loyalty_moves m JOIN documents d ON d.id = m.document_id
             WHERE d.source_document_id = ? AND d.type = 'sale_return' AND m.points < 0`).get(source.id);

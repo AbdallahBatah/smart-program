@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
     "test": "node --disable-warning=ExperimentalWarning --test",
+    "test:postgres": "PG_TEST=1 OPEN_SETUP=1 node --disable-warning=ExperimentalWarning --test --test-force-exit test/*.test.js",
     "seed:demo": "node --disable-warning=ExperimentalWarning scripts/seed-demo.js",
     "import:items": "node --disable-warning=ExperimentalWarning scripts/import-items.js",
     "import:dump": "node --disable-warning=ExperimentalWarning scripts/import-dump.js",

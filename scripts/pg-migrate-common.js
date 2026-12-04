@@ -1,4 +1,3 @@
-import { DatabaseSync } from 'node:sqlite';
 import { openDb } from '../server/db.js';
 
 export function quoteIdentifier(identifier) {
@@ -6,10 +5,10 @@ export function quoteIdentifier(identifier) {
 }
 
 export function openSchemaDatabase() {
-  return openDb(':memory:');
+  return openDb(':memory:', { forceSqlite: true });
 }
 
-export async function createPostgresSchema(client, sqlite) {
+export async function createPostgresSchema(client, sqlite, { temporary = false } = {}) {
   const definitions = sqlite.prepare(`
     SELECT type, name, sql
     FROM sqlite_master
@@ -17,12 +16,18 @@ export async function createPostgresSchema(client, sqlite) {
     ORDER BY rowid
   `).all();
 
+  const tableOrder = getForeignKeyOrder(sqlite, getSqliteTables(sqlite));
+  definitions.sort((a, b) => {
+    if (a.type !== b.type) return a.type === 'table' ? -1 : 1;
+    return a.type === 'table' ? tableOrder.indexOf(a.name) - tableOrder.indexOf(b.name) : 0;
+  });
   for (const definition of definitions) {
     let sql = definition.sql
       .replace(/\bINTEGER\s+PRIMARY\s+KEY(?:\s+AUTOINCREMENT)?\b/gi, 'SERIAL PRIMARY KEY')
       .replace(/\bREAL\b/gi, 'DOUBLE PRECISION')
       .replace(/\s+COLLATE\s+NOCASE\b/gi, '')
-      .replace(/\(\s*datetime\(\s*'now'(?:\s*,\s*'localtime')?\s*\)\s*\)/gi, 'CURRENT_TIMESTAMP::text')
+      .replace(/\(\s*datetime\(\s*'now'(?:\s*,\s*'localtime')?\s*\)\s*\)/gi, "(to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))")
+      .replace(/\bCREATE\s+TABLE\b/i, temporary ? 'CREATE TEMP TABLE' : 'CREATE TABLE IF NOT EXISTS')
       .replace(/\bCREATE\s+(UNIQUE\s+)?INDEX\b/i, (_, unique) => `CREATE ${unique || ''}INDEX IF NOT EXISTS`);
     await client.query(sql);
   }
@@ -30,6 +35,13 @@ export async function createPostgresSchema(client, sqlite) {
   for (const table of sqlite.prepare(`
     SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
   `).all()) {
+    // Normalize future timestamp defaults without rewriting existing values.
+    const info = sqlite.prepare(`PRAGMA table_info(${quoteIdentifier(table.name)})`).all();
+    for (const column of info) {
+      if (/datetime\(\s*'now'/i.test(column.dflt_value || '')) {
+        await client.query(`ALTER TABLE ${quoteIdentifier(table.name)} ALTER COLUMN ${quoteIdentifier(column.name)} SET DEFAULT (to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))`);
+      }
+    }
     const uniqueIndexes = sqlite.prepare(`PRAGMA index_list(${quoteIdentifier(table.name)})`).all()
       .filter((index) => index.unique && index.origin === 'u');
     for (const index of uniqueIndexes) {

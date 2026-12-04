@@ -1,2 +1,7 @@
 attached_assets/*.db
 attached_assets/*.sqlite
+attached_assets/*.db-*
+attached_assets/*.sqlite-*
+data/*.db
+data/*.db-*
+.env

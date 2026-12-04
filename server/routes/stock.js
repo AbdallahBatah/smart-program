@@ -151,7 +151,7 @@ export function registerStock(router, db) {
               COALESCE((SELECT SUM(qty_base) FROM lots WHERE item_id = i.id), 0) AS qty_base
        FROM items i WHERE i.is_active = 1 AND (i.strips_per_box > 1 OR i.pills_per_strip > 1) AND i.name LIKE ? AND (? = 0 OR i.supplier_id = ?)
          AND (? = 0 OR (i.strips_per_box > 1 AND COALESCE(i.strip_fils, 0) = 0) OR (i.pills_per_strip > 1 AND COALESCE(i.pill_fils, 0) = 0))
-       ORDER BY qty_base > 0 DESC, i.name LIMIT 300`).all(q, supplier, supplier, missing ? 1 : 0);
+       ORDER BY COALESCE((SELECT SUM(qty_base) FROM lots WHERE item_id = i.id), 0) > 0 DESC, i.name LIMIT 300`).all(q, supplier, supplier, missing ? 1 : 0);
   });
 
   router.post('/api/retail-items', async ({ req }) => {

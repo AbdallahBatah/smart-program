@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { openPostgres } from './postgres/db.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -78,9 +79,19 @@ function migrateToV4(db) {
 }
 
 // يفتح قاعدة البيانات وينشئ الجداول عند أول تشغيل.
-export function openDb(path = process.env.DB_PATH || join(here, '..', 'data', 'pharmacy.db')) {
+export function openDb(path = process.env.DB_PATH || join(here, '..', 'data', 'pharmacy.db'), options = {}) {
+  if (path === ':memory:' && !options.forceSqlite && process.env.PG_TEST === '1' && process.env.NODE_TEST_CONTEXT && !process.env.REPLIT_DEPLOYMENT) {
+    return openPostgres(process.env.DATABASE_URL, { isolatedTest: true });
+  }
+  // An explicitly selected SQLite path is retained for isolated tests/import
+  // tools. Normal app startup always uses the managed PostgreSQL connection.
+  if (arguments.length === 0 && process.env.DATABASE_URL) return openPostgres(process.env.DATABASE_URL);
+  if (arguments.length === 0 && (process.env.REPLIT_DEPLOYMENT || process.env.REPL_ID)) {
+    throw new Error('DATABASE_URL is required in production; refusing temporary SQLite storage.');
+  }
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
+  Object.defineProperty(db, 'dialect', { value: 'sqlite' });
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 
   const version = () => db.prepare('PRAGMA user_version').get().user_version;

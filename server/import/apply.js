@@ -9,7 +9,7 @@ export function importItems(db, items, { user = 'استيراد' } = {}) {
     const key = `${table}:${name}`;
     if (!idCache.has(key)) {
       db.prepare(`INSERT OR IGNORE INTO ${table} (name) VALUES (?)`).run(name);
-      idCache.set(key, db.prepare(`SELECT id FROM ${table} WHERE name = ?`).get(name).id);
+      idCache.set(key, db.prepare(`SELECT id FROM ${table} WHERE name = ?${table === 'scientific_names' ? ' COLLATE NOCASE' : ''}`).get(name).id);
     }
     return idCache.get(key);
   };
@@ -63,7 +63,7 @@ export function importItems(db, items, { user = 'استيراد' } = {}) {
 export function enrichFromSales(db, { scientific, unitPrices }, { user = 'استيراد' } = {}) {
   const result = { scientific_names: 0, items_linked: 0, unit_prices: 0 };
   tx(db, () => {
-    const findSci = db.prepare('SELECT id FROM scientific_names WHERE name = ?');
+    const findSci = db.prepare('SELECT id FROM scientific_names WHERE name = ? COLLATE NOCASE');
     const addSci = db.prepare('INSERT INTO scientific_names (name) VALUES (?)');
     const link = db.prepare('UPDATE items SET scientific_id = ? WHERE code = ? AND scientific_id IS NULL');
     for (const [code, name] of scientific) {

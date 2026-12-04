@@ -1,7 +1,7 @@
 // استيراد كامل من النسخة الاحتياطية لـ Smart Pharmacy (ملف .dmp من مجلد Backup).
 //   معاينة بلا تغيير:  npm run import:dump -- LastHour3.dmp
 //   تنفيذ الاستيراد:    npm run import:dump -- LastHour3.dmp --apply
-// يعمل على قاعدة فارغة. لإعادة الاستيراد احذف data/pharmacy.db أولاً.
+// يعمل على قاعدة فارغة. لا تحذف قاعدة موجودة لإعادة الاستيراد.
 import { readFileSync } from 'node:fs';
 import { openDb } from '../server/db.js';
 import { prepareSmartDump, applySmartDump } from '../server/import/smart-dump.js';

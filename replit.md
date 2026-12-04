@@ -1,12 +1,18 @@
 # Running on Replit
 
-- Keep the existing Node.js and SQLite stack; no external packages are required.
+- Keep Node.js and the existing application structure. Replit runtime now uses PostgreSQL through `pg` and `DATABASE_URL`; SQLite remains only for legacy imports, schema fixtures, and isolated tests.
 - Runtime: Node.js 22.5 or newer (configured module: Node.js 22).
 - Press Run to start the `Start application` workflow: `PORT=5000 REQUIRE_SETUP=1 npm start`.
 - The HTTP server listens on `0.0.0.0:5000` for the Replit preview.
 - On a fresh database, create the first administrator through the Arabic setup screen. No default account or password is provided.
 - Optional secrets: `SETUP_CODE` protects first-admin registration; `APP_PASSWORD` adds an outer browser password; `GEMINI_API_KEY` enables Gemini AI features. Do not put credentials in source files.
-- SQLite data lives in `data/pharmacy.db`, is created at startup, and is excluded from Git. Do not delete it or seed/import data without the user's request.
-- Tests use isolated databases. In Replit, run `OPEN_SETUP=1 node --disable-warning=ExperimentalWarning --test --test-force-exit test/*.test.js` (66 tests). The test-only environment override prevents Replit's first-admin lock from breaking fixtures; never add `OPEN_SETUP=1` to the app workflow. The force-exit option avoids the existing suite's lingering handles. Plain `npm test` remains available but does not account for those Replit-specific conditions.
+- Never delete, overwrite, or seed existing pharmacy data without the user's request. Local SQLite files and uploaded database files must remain excluded from Git and publishing.
+- Normal Replit startup requires `DATABASE_URL`, fails explicitly on connection/schema errors, and never falls back to SQLite. It does not execute production DDL or import records at startup.
+- Prepare development PostgreSQL schema with `npm run db:prepare:dev`. Production schema changes go through Replit's Publish flow only. Never add production migration scripts or deploy/startup DDL.
+- A one-time SQLite transfer uses `npm run db:import:dev -- <backup.db>` against an empty development PostgreSQL database. It preserves IDs, copies in foreign-key order, checks counts before commit, and refuses nonempty targets.
+- `node --disable-warning=ExperimentalWarning scripts/check-postgres-data.js <backup.db>` compares every imported value without displaying records or credentials.
+- Replit Publish must include the verified development data during this SQLite-to-PostgreSQL cutover. Schema-only publishing leaves production empty; startup refuses an empty user table. Keep the original SQLite backup until live data is verified, and account for any writes after its export.
+- Tests: `OPEN_SETUP=1 node --disable-warning=ExperimentalWarning --test --test-force-exit test/*.test.js` uses isolated SQLite fixtures. `npm run test:postgres` runs the same suite using connection-local PostgreSQL TEMP tables, never persistent fixture schemas or real pharmacy records. The test-only overrides must never be added to the running workflow.
+- PostgreSQL keeps the synchronous transaction API using a socket worker and bound SQL translation. Keep transactions synchronous; never hold one across `await`. `BEGIN IMMEDIATE` also obtains a transaction-scoped advisory lock to retain SQLite's serialized write behavior across processes.
+- PostgreSQL backup/recovery is managed under Replit Database → Production → Settings (PITR/scheduled backups); do not build in-app PostgreSQL dump jobs. The old SQLite download is available only for SQLite instances.
 - Run starts local code only; it must not fetch and hard-reset to GitHub.
-- This setup is for the workspace preview. Do not publish for real pharmacy use without addressing durable database storage first. Keep backups from the app's settings page in a secure place.

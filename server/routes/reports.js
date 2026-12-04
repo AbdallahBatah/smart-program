@@ -21,20 +21,20 @@ export const REPORTS = {
   shortages: {
     group: 'المواد', title: 'كشف النواقص', hint: 'مواد فعّالة بيعت خلال الفترة ورصيدها الآن عند حد الطلب أو أقل.', filters: ['from', 'to'],
     columns: [col('name', 'المادة', 'ltr'), col('supplier', 'المورد'), col('sold', 'المباع (علبة)', 'num'), col('stock', 'الرصيد', 'num'), col('reorder_level', 'حد الطلب', 'num')],
-    sql: `SELECT i.name, s.name AS supplier, SUM(l.qty_base) * 1.0 / ${PER_BOX} AS sold, ${STOCK} * 1.0 / ${PER_BOX} AS stock, i.reorder_level
+    sql: `SELECT * FROM (SELECT i.name, s.name AS supplier, SUM(l.qty_base) * 1.0 / ${PER_BOX} AS sold, ${STOCK} * 1.0 / ${PER_BOX} AS stock, i.reorder_level
           FROM document_lines l JOIN documents d ON d.id = l.document_id JOIN items i ON i.id = l.item_id LEFT JOIN suppliers s ON s.id = i.supplier_id
           WHERE ${SALES} AND d.doc_date BETWEEN :from AND :to AND i.is_active = 1 AND (:supplier = 0 OR i.supplier_id = :supplier)
-          GROUP BY i.id HAVING stock <= MAX(i.reorder_level, 0) ORDER BY sold DESC LIMIT 2000`,
+          GROUP BY i.id, s.id) shortage_rows WHERE stock <= MAX(reorder_level, 0) ORDER BY sold DESC LIMIT 2000`,
     filtersExtra: ['supplier'],
   },
   order_by_sales: {
     group: 'المواد', title: 'طلبية حسب البيع', hint: 'الكمية المقترحة = مبيعات الفترة ناقص الرصيد الحالي.', filters: ['from', 'to', 'supplier'],
     columns: [col('name', 'المادة', 'ltr'), col('supplier', 'المورد'), col('sold', 'المباع', 'num'), col('stock', 'الرصيد', 'num'), col('suggest', 'المقترح طلبه', 'num', true), col('cost_fils', 'آخر كلفة', 'money')],
-    sql: `SELECT i.name, s.name AS supplier, SUM(l.qty_base) * 1.0 / ${PER_BOX} AS sold, ${STOCK} * 1.0 / ${PER_BOX} AS stock,
+    sql: `SELECT * FROM (SELECT i.name, s.name AS supplier, SUM(l.qty_base) * 1.0 / ${PER_BOX} AS sold, ${STOCK} * 1.0 / ${PER_BOX} AS stock,
                  CAST(ROUND(SUM(l.qty_base) * 1.0 / ${PER_BOX} - ${STOCK} * 1.0 / ${PER_BOX} + 0.49) AS INTEGER) AS suggest, i.cost_fils
           FROM document_lines l JOIN documents d ON d.id = l.document_id JOIN items i ON i.id = l.item_id LEFT JOIN suppliers s ON s.id = i.supplier_id
           WHERE ${SALES} AND d.doc_date BETWEEN :from AND :to AND i.is_active = 1 AND (:supplier = 0 OR i.supplier_id = :supplier)
-          GROUP BY i.id HAVING suggest > 0 ORDER BY s.name, i.name LIMIT 3000`,
+          GROUP BY i.id, s.id) order_rows WHERE suggest > 0 ORDER BY supplier, name LIMIT 3000`,
   },
   expired: {
     group: 'المواد', title: 'المواد المنتهية', hint: 'تشغيلات انتهت ولها رصيد.', filters: [],
@@ -70,7 +70,7 @@ export const REPORTS = {
     sql: `SELECT i.name, s.name AS supplier, SUM(l.qty_base) * 1.0 / ${PER_BOX} AS stock, i.sale_fils,
                  CAST(SUM(ROUND(l.qty_base * 1.0 / ${PER_BOX} * l.cost_fils)) AS INTEGER) AS cost_value_fils, CAST(SUM(ROUND(l.qty_base * 1.0 / ${PER_BOX} * l.sale_fils)) AS INTEGER) AS sale_value_fils
           FROM lots l JOIN items i ON i.id = l.item_id LEFT JOIN suppliers s ON s.id = i.supplier_id
-          WHERE l.qty_base > 0 AND (:supplier = 0 OR i.supplier_id = :supplier) GROUP BY i.id ORDER BY i.name LIMIT 10000`,
+          WHERE l.qty_base > 0 AND (:supplier = 0 OR i.supplier_id = :supplier) GROUP BY i.id, s.id ORDER BY i.name LIMIT 10000`,
   },
   stock_detail: {
     group: 'المواد', title: 'كشف مواد تفصيلي (بالتشغيلات)', hint: 'كل تشغيلة بتاريخ انتهائها وكلفتها وسعرها.', filters: ['supplier'],
@@ -202,7 +202,7 @@ export const REPORTS = {
     group: 'التأمين', title: 'الزبائن المميزون', hint: 'المرضى المعرَّفون مرتبون بقيمة مشترياتهم في الفترة.', filters: ['from', 'to'],
     columns: [col('name', 'المريض'), col('phone', 'الهاتف', 'ltr'), col('company', 'التأمين'), col('count', 'الفواتير', 'num', true), col('total_fils', 'المشتريات', 'money', true)],
     sql: `SELECT p.name, p.phone, c.name AS company, COUNT(*) AS count, SUM(d.total_fils) AS total_fils FROM documents d JOIN patients p ON p.id = d.patient_id LEFT JOIN insurance_companies c ON c.id = p.company_id
-          WHERE d.type = 'sale' AND d.status = 'posted' AND d.doc_date BETWEEN :from AND :to GROUP BY p.id ORDER BY total_fils DESC LIMIT 500`,
+          WHERE d.type = 'sale' AND d.status = 'posted' AND d.doc_date BETWEEN :from AND :to GROUP BY p.id, c.id ORDER BY total_fils DESC LIMIT 500`,
   },
   // ---------- الأرباح والضريبة ----------
   profit: {

@@ -1,1 +1,2 @@
 - [Imported project setup](imported-project-setup.md) — preserve local edits on Run; keep test-only setup overrides out of the live workflow.
+- [Storage migration checks](storage-migration-checks.md) — matching copied records does not prove that pharmacy accounting behavior survived a database change.

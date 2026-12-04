@@ -86,6 +86,9 @@ export function registerImport(router, db) {
 
   // نسخة احتياطية كاملة من قاعدة البيانات، تُنزَّل ملفاً واحداً. تحتوي كل البيانات ومفاتيح الربط، فتُحفظ في مكان آمن.
   router.get('/api/backup', ({ res }) => {
+    if (db.dialect === 'postgres') {
+      throw new HttpError(410, 'القاعدة الآن PostgreSQL دائمة. لإدارة الاسترجاع والنسخ اليومية افتح Database ← Production ← Settings في Replit.');
+    }
     const file = join(tmpdir(), `pharmacy-backup-${randomBytes(6).toString('hex')}.db`);
     db.exec(`VACUUM INTO '${file}'`);
     // النسخة لا تحمل جلسات الدخول المفتوحة، فمن يحصل عليها لا يدخل بها.

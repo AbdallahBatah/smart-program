@@ -64,8 +64,6 @@ try {
       [table],
     );
   }
-  await client.query('COMMIT');
-
   const verified = {};
   for (const table of tables) {
     const result = await client.query(`SELECT COUNT(*)::int AS count FROM ${quoteIdentifier(table)}`);
@@ -74,10 +72,11 @@ try {
       throw new Error(`Count mismatch for ${table}: source ${imported[table]}, target ${verified[table]}`);
     }
   }
+  await client.query('COMMIT');
   console.log(JSON.stringify({ tableCount: tables.length, imported, verified }, null, 2));
 } catch (error) {
   await client.query('ROLLBACK').catch(() => {});
-  throw error;
+  throw new Error(error.code ? `Import rolled back (PostgreSQL ${error.code}); no source data was modified.` : error.message);
 } finally {
   sqlite.close();
   await client.end().catch(() => {});

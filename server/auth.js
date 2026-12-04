@@ -107,7 +107,8 @@ export function createAuth(db, env = process.env) {
   function register(router) {
     router.get('/api/me', ({ req }) => ({ has_users: hasUsers(), user: userOf(req), setup_required: setupLocked && !hasUsers(), setup_code_required: !!setupCode && !hasUsers(),
       // ملفات النشر على Replit تُمسح مع كل نشر جديد، فقاعدة بيانات على القرص هناك غير آمنة.
-      ephemeral_storage: !!env.REPLIT_DEPLOYMENT && !env.DB_PATH,
+      ephemeral_storage: !!env.REPLIT_DEPLOYMENT && db.dialect !== 'postgres',
+      database_storage: db.dialect === 'postgres' ? 'postgres' : 'sqlite',
       brand: { name: getSetting(db, 'pharmacy_name', ''), logo: getSetting(db, 'pharmacy_logo', '') }, permissions: PERMISSIONS, roles: Object.fromEntries(Object.entries(ROLES).map(([k, r]) => [k, r])) }));
 
     // إنشاء أول مدير. يعمل مرة واحدة فقط، ما دام لا يوجد مستخدمون.

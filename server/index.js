@@ -106,10 +106,10 @@ export function createApp(db = openDb(), aiOpts = {}) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT) || 3000;
-  const { server } = createApp();
+  const { server, db } = createApp();
   server.listen(port, '0.0.0.0', () => {
     console.log(`نظام الصيدلية يعمل على http://localhost:${port}`);
-    if (process.env.REPLIT_DEPLOYMENT && !process.env.DB_PATH) console.log('تحذير مهم: هذا نشر على Replit وقاعدة البيانات ملف على القرص. ملفات النشر تُمسح مع كل نشر جديد فتضيع البيانات. راجع README.');
+    console.log(`Database: ${db.dialect}; schema changes are not run at application startup.`);
     if (!process.env.APP_PASSWORD) console.log('تنبيه: البرنامج بلا كلمة مرور. أضف APP_PASSWORD في Secrets قبل إدخال بيانات حقيقية.');
   });
 }

@@ -482,6 +482,11 @@ test('النسخة الاحتياطية: ملف SQLite صالح يحتوي ال�
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   try {
     const res = await fetch(`http://127.0.0.1:${server.address().port}/api/backup`);
+    if (db.dialect === 'postgres') {
+      assert.equal(res.status, 410);
+      assert.match((await res.json()).error, /PostgreSQL/);
+      return;
+    }
     assert.equal(res.status, 200);
     assert.match(res.headers.get('content-disposition'), /pharmacy-.*\.db/);
     const buf = Buffer.from(await res.arrayBuffer());

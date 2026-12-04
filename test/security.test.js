@@ -45,6 +45,9 @@ test('الصلاحيات، الطلبات من موقع آخر، والمفتا�
     assert.ok(!JSON.stringify((await call('GET', '/api/jofotara/settings', null, { cookie: admin })).body).includes('TOPSECRETVALUE'));
     // رمز الجلسة لا يُحفظ كما هو في القاعدة
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE token = ?').get(admin.split('=')[1]).n, 0);
+    if (db.dialect === 'postgres') {
+      assert.equal((await call('GET', '/api/backup', null, { cookie: admin })).status, 410);
+    } else {
     const backup = Buffer.from(await (await fetch(base + '/api/backup', { headers: { cookie: admin } })).arrayBuffer());
     assert.ok(backup.subarray(0, 6).toString() === 'SQLite');
     const { DatabaseSync } = await import('node:sqlite');
@@ -53,6 +56,7 @@ test('الصلاحيات، الطلبات من موقع آخر، والمفتا�
     const copy = new DatabaseSync('/tmp/_backup_test.db');
     assert.equal(copy.prepare('SELECT COUNT(*) AS n FROM sessions').get().n, 0);
     copy.close(); rmSync('/tmp/_backup_test.db');
+    }
     for (let i = 0; i < 6; i++) await call('POST', '/api/login', { username: 'admin', password: 'bad' + i });
     assert.equal((await call('POST', '/api/login', { username: 'admin', password: 'secret12' })).status, 429);
   } finally { await close(); }
