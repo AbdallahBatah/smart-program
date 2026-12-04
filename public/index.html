@@ -4,9 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>نظام الصيدلية</title>
+  <meta name="theme-color" content="#0b6e4f">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
   <link rel="stylesheet" href="/css/app.css">
 </head>
 <body>
+  <header class="topbar">
+    <button class="menu-btn" id="menu-btn" type="button" aria-label="القائمة" aria-expanded="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+    <span class="topbar-name" id="topbar-name">الصيدلية</span>
+    <span class="net-pill" id="net-pill-top" hidden></span>
+  </header>
+  <div class="side-scrim" id="side-scrim" hidden></div>
   <div class="shell">
     <aside class="side">
       <div class="brand">
@@ -35,6 +46,7 @@
         <a href="#definitions" data-route="definitions">التعريفات</a>
       </nav>
       <div class="side-tools">
+        <button class="side-btn" id="sync-btn" type="button" hidden></button>
         <button class="side-btn" id="alerts-btn" type="button">التنبيهات <span class="badge" id="alerts-badge" hidden></span></button>
         <button class="side-btn" id="help-btn" type="button">تعليمات <kbd>F1</kbd></button>
       </div>

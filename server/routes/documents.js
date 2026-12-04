@@ -249,7 +249,14 @@ export function registerDocuments(router, db) {
   router.post('/api/sales', async ({ req }) => {
     const body = await readJson(req);
     if (!Array.isArray(body.lines) || !body.lines.length) throw bad('الفاتورة فارغة. أضف مادة أولاً.');
-    const now = today();
+    // فاتورة بيعت بلا اتصال وتُرحَّل الآن: إن وصلت من قبل تُعاد كما هي ولا تتكرر، وتحمل تاريخ بيعها الفعلي.
+    const offlineId = /^[A-Za-z0-9-]{8,64}$/.test(String(body.offline_id || '')) ? String(body.offline_id) : null;
+    if (offlineId) {
+      const done = db.prepare('SELECT id FROM documents WHERE offline_id = ?').get(offlineId);
+      if (done) return loadDocument(db, done.id);
+    }
+    const soldOn = offlineId && /^\d{4}-\d{2}-\d{2}$/.test(String(body.offline_at || '').slice(0, 10)) ? String(body.offline_at).slice(0, 10) : null;
+    const now = soldOn && soldOn <= today() && soldOn >= new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10) ? soldOn : today();
     const replace = replaceTarget(db, body, ['sale']);
     const user = currentUser();
     // تعديل فاتورة بيع: ضمن عدد الأيام المسموح للمستخدم.
@@ -396,6 +403,7 @@ export function registerDocuments(router, db) {
         db.prepare('UPDATE documents SET patient_id = ?, insurance_company_id = ?, insurance_class_id = ?, approval_no = ?, insurance_fils = ? WHERE id = ?')
           .run(patientId, insuranceFils > 0 ? insCompany : null, insuranceFils > 0 ? insClass : null, String(ins.approval_no ?? '').trim() || null, insuranceFils, docId);
       }
+      if (offlineId) db.prepare('UPDATE documents SET offline_id = ? WHERE id = ?').run(offlineId, docId);
       if (loyalty.on && patientId) {
         const move = db.prepare('INSERT INTO loyalty_moves (patient_id, document_id, points, note) VALUES (?, ?, ?, ?)');
         if (redeem) move.run(patientId, docId, -redeem, 'استبدال');

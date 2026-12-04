@@ -43,7 +43,7 @@ export function requiredPermission(method, path) {
   return null;
 }
 
-const PUBLIC = ['/api/me', '/api/login', '/api/logout', '/api/setup'];
+const PUBLIC = ['/api/me', '/api/login', '/api/logout', '/api/setup', '/api/offline/files'];
 const cookieOf = (req) => (String(req.headers.cookie || '').match(/(?:^|;\s*)sid=([a-f0-9]{64})/) || [])[1] || null;
 
 export function createAuth(db) {

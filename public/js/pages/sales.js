@@ -108,11 +108,12 @@ export async function salesPage(view) {
             h('div', {}, h('small', {}, 'الدفع'), h('b', {}, lastSaved.doc.payments.map((p) => PAY_LABEL[p.method]).join(' + '))),
             lastSaved.change ? h('div', {}, h('small', {}, 'الباقي للزبون'), h('b', { class: 'num' }, money(lastSaved.change))) : null,
             h('div', {}, h('small', {}, 'المواد'), h('b', { class: 'num' }, lastSaved.doc.lines.length))),
+          lastSaved.doc.offline ? h('p', { class: 'ai-summary warn', style: 'margin:10px 0 0' }, 'بيعت بلا اتصال. محفوظة على هذا الجهاز وتُرحَّل تلقائياً وتأخذ رقمها عند عودة الإنترنت.') : null,
           h('div', { class: 'saved-actions' },
             h('button', { class: 'btn primary', onclick: () => printDocument(lastSaved.doc, 'thermal') }, 'طباعة الإيصال', h('kbd', {}, 'F8')),
             h('button', { class: 'btn', onclick: () => printDocument(lastSaved.doc, 'a4') }, 'طباعة A4'),
-            h('button', { class: 'btn', onclick: () => openDocument(lastSaved.doc.id) }, 'عرض الفاتورة'),
-            window.__DEMO__ ? null : einvSubmitted(lastSaved.doc)
+            lastSaved.doc.offline ? null : h('button', { class: 'btn', onclick: () => openDocument(lastSaved.doc.id) }, 'عرض الفاتورة'),
+            window.__DEMO__ || lastSaved.doc.offline ? null : einvSubmitted(lastSaved.doc)
               ? h('span', { class: 'tag ok', style: 'align-self:center' }, 'معتمدة في الفوترة')
               : h('button', { class: 'btn', title: 'إرسال هذه الفاتورة إلى نظام الفوترة الوطني', onclick: async (e) => {
                   e.currentTarget.disabled = true;

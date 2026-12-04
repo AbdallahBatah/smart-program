@@ -1,3 +1,5 @@
+import { offlineHandle, noteOnline } from './offline.js';
+
 // خطأ من الخادم برسالته العربية واسم الحقل المعني إن وجد.
 export class ApiError extends Error {
   constructor(message, field = null, status = 0) {
@@ -5,6 +7,18 @@ export class ApiError extends Error {
     this.field = field;
     this.status = status;
   }
+}
+
+// عند انقطاع الاتصال يُجاب الطلب من النسخة المحلية إن أمكن (البيع والبحث عن المواد)، وإلا برسالة واضحة.
+async function offline(method, path, body) {
+  let handled;
+  try {
+    handled = await offlineHandle(method, path, body);
+  } catch (err) {
+    throw new ApiError(err.message, err.field || null);
+  }
+  if (handled) return handled;
+  throw new ApiError('تعذّر الاتصال بالخادم. تأكد من الإنترنت ثم أعد المحاولة.');
 }
 
 async function request(method, path, body) {
@@ -16,8 +30,10 @@ async function request(method, path, body) {
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new ApiError('تعذّر الاتصال بالخادم. تأكد أن البرنامج يعمل ثم أعد المحاولة.');
+    return (await offline(method, path, body)).data;
   }
+  // الخادم نائم أو غير متاح خلف البوابة: يُعامل كانقطاع.
+  if ([502, 503, 504].includes(res.status) && !(res.headers.get('content-type') || '').includes('json')) return (await offline(method, path, body)).data;
   let data = null;
   try {
     data = await res.json();
@@ -27,6 +43,7 @@ async function request(method, path, body) {
   // انتهت الجلسة: العودة إلى شاشة الدخول.
   if (res.status === 401 && !['/api/login', '/api/me'].includes(path) && !window.__reloading) { window.__reloading = true; location.reload(); }
   if (!res.ok) throw new ApiError(data?.error || 'حدث خطأ غير متوقع', data?.field, res.status);
+  noteOnline(method, path.split('?')[0], data);
   return data;
 }
 

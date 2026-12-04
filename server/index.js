@@ -16,6 +16,7 @@ import { registerAccounts } from './routes/accounts.js';
 import { registerInsurance } from './routes/insurance.js';
 import { registerAccounting } from './routes/accounting.js';
 import { registerJofotara } from './routes/jofotara.js';
+import { registerOffline } from './routes/offline.js';
 import { createAuth } from './auth.js';
 import { requestContext, hideCost } from './context.js';
 import { timingSafeEqual } from 'node:crypto';
@@ -38,6 +39,7 @@ export function createApp(db = openDb(), aiOpts = {}) {
   registerInsurance(router, db);
   registerAccounting(router, db);
   registerJofotara(router, db, aiOpts);
+  registerOffline(router, db, publicDir);
   const auth = createAuth(db);
   auth.register(router);
 
@@ -65,7 +67,7 @@ export function createApp(db = openDb(), aiOpts = {}) {
         const user = auth.authorize(req, req.method, url.pathname);
         let result = await requestContext.run({ user }, () => found.handler({ req, res, params: found.params, query: url.searchParams }));
         // من لا يملك صلاحية رؤية الكلفة لا تصله في شاشات المواد والبيع وكشف الفواتير. شاشات المشتريات لها صلاحيتها.
-        if (user && !user.permissions.includes('see_cost') && /^\/api\/(items|sales|documents|stocktake|alerts)/.test(url.pathname)) result = hideCost(result);
+        if (user && !user.permissions.includes('see_cost') && /^\/api\/(items|sales|documents|stocktake|alerts|offline)/.test(url.pathname)) result = hideCost(result);
         if (res.writableEnded) return; // المعالج أرسل الرد بنفسه (تنزيل ملف)
         return sendJson(res, 200, result);
       }

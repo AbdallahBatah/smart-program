@@ -468,3 +468,24 @@ test('النسخة الاحتياطية: ملف SQLite صالح يحتوي ال�
     assert.ok(buf.length > 50000);
   } finally { await new Promise((r) => server.close(r)); }
 });
+
+test('بلا اتصال: الكتالوج، وترحيل الفاتورة مرة واحدة بتاريخ بيعها', async () => {
+  const { call, db, a, close } = await start([], {});
+  try {
+    const cat = (await call('GET', '/api/offline/catalog')).body;
+    assert.equal(cat.items.length, 2);
+    assert.ok(cat.items[0].lots.length && cat.items[0].tax_pct !== undefined && cat.lookups.settings.pharmacy_name);
+    const files = (await call('GET', '/api/offline/files')).body;
+    assert.ok(files.includes('/js/app.js') && files.includes('/css/app.css') && !files.includes('/sw.js'));
+    const lot = db.prepare('SELECT id FROM lots WHERE item_id = ?').get(a.id);
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const body = { lines: [{ item_id: a.id, lot_id: lot.id, qty: '1' }], offline_id: 'abc12345-0001', offline_at: `${yesterday}T10:00:00.000Z` };
+    const first = await call('POST', '/api/sales', body);
+    const again = await call('POST', '/api/sales', body);
+    assert.equal(first.status, 200);
+    assert.equal(again.body.id, first.body.id);
+    assert.equal(first.body.doc_date, yesterday);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM documents WHERE type = 'sale'").get().n, 1);
+    assert.equal(db.prepare('SELECT qty_base FROM lots WHERE id = ?').get(lot.id).qty_base, 9);
+  } finally { await close(); }
+});

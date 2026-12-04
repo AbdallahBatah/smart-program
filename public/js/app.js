@@ -15,6 +15,9 @@ import { insurancePage } from './pages/insurance.js';
 import { accountingPage } from './pages/accounting.js';
 import { icon, autoIcons, NAV_ICONS } from './icons.js';
 import { session, can, loadSession, loginScreen } from './auth-ui.js';
+import { initOffline, offlineState, queueList, retryEntry, discardEntry, syncNow } from './offline.js';
+import { printDocument } from './print.js';
+import { money, formatDate, confirmDialog } from './ui.js';
 
 // الصلاحية المطلوبة لكل شاشة.
 const ROUTE_PERM = { assistant: 'reports', sales: 'sales', purchases: 'purchases', returns: 'returns', cash: 'cash', accounts: 'cash', insurance: 'insurance', accounting: 'accounting', stocktake: 'stocktake', reports: 'reports' };
@@ -38,6 +41,7 @@ autoIcons();
 function showPharmacyName() {
   const name = lookups.settings.pharmacy_name || 'الصيدلية';
   document.getElementById('pharmacy-name').textContent = name;
+  document.getElementById('topbar-name').textContent = name;
   const logo = document.getElementById('pharmacy-logo');
   logo.hidden = !lookups.settings.pharmacy_logo;
   if (lookups.settings.pharmacy_logo) logo.src = lookups.settings.pharmacy_logo;
@@ -55,7 +59,15 @@ async function render() {
   document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === route));
   if (cleanup) cleanup();
   view.replaceChildren();
-  cleanup = (await page(view, { onLookupsChanged: showPharmacyName })) || null;
+  try {
+    cleanup = (await page(view, { onLookupsChanged: showPharmacyName })) || null;
+  } catch (err) {
+    // شاشة تعذّر فتحها (غالباً بلا اتصال): رسالة واضحة بدل صفحة فارغة.
+    cleanup = null;
+    setChildren(view, h('div', { class: 'empty' }, h('h2', {}, offlineState.online ? 'تعذّر فتح الشاشة' : 'هذه الشاشة تحتاج اتصالاً'), h('p', {}, err.message),
+      h('div', { style: 'display:flex;gap:8px;justify-content:center;margin-top:10px' },
+        h('button', { class: 'btn primary', onclick: render }, 'إعادة المحاولة'), h('a', { class: 'btn', href: '#sales' }, 'الذهاب إلى البيع'))));
+  }
 }
 
 function tickClock() {
@@ -109,6 +121,63 @@ function openAlerts() {
       body));
 }
 
+// ---------- القائمة على الجوال ----------
+const side = document.querySelector('.side');
+const scrim = document.getElementById('side-scrim');
+const menuBtn = document.getElementById('menu-btn');
+function setMenu(open) {
+  side.classList.toggle('open', open);
+  scrim.hidden = !open;
+  menuBtn.setAttribute('aria-expanded', String(open));
+}
+menuBtn.addEventListener('click', () => setMenu(!side.classList.contains('open')));
+scrim.addEventListener('click', () => setMenu(false));
+side.addEventListener('click', (e) => { if (e.target.closest('a, .side-btn')) setMenu(false); });
+
+// ---------- حالة الاتصال وقائمة الفواتير بانتظار الترحيل ----------
+function drawNet() {
+  const btn = document.getElementById('sync-btn');
+  const pill = document.getElementById('net-pill-top');
+  const waiting = offlineState.pending + offlineState.failed;
+  const label = !offlineState.online ? `بلا اتصال${waiting ? ` · ${waiting} بانتظار الترحيل` : ''}` : offlineState.failed ? `${offlineState.failed} فاتورة تعذّر ترحيلها` : offlineState.pending ? `${offlineState.pending} بانتظار الترحيل` : '';
+  btn.hidden = !label;
+  pill.hidden = !label;
+  btn.className = `side-btn net ${!offlineState.online ? 'off' : offlineState.failed ? 'bad' : 'wait'}`;
+  pill.className = `net-pill ${!offlineState.online ? 'off' : offlineState.failed ? 'bad' : 'wait'}`;
+  btn.textContent = label;
+  pill.textContent = !offlineState.online ? 'بلا اتصال' : label;
+}
+async function openQueue() {
+  const box = h('div', { class: 'ai-body' });
+  const dialog = h('dialog', { class: 'ask ai-dialog', style: 'width:min(720px,96vw)' }, h('h3', {}, 'فواتير بيعت بلا اتصال'), box,
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn primary', type: 'button', onclick: async () => { const r = await syncNow(); toast(r.sent ? `رُحّلت ${r.sent} فاتورة.` : 'لا شيء رُحّل. تحقق من الاتصال.', r.sent ? 'success' : 'info'); draw(); } }, 'ترحيل الآن'),
+      h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'إغلاق')));
+  const draw = async () => {
+    const queue = await queueList();
+    setChildren(box,
+      h('p', { class: 'muted' }, offlineState.online ? 'تُرحَّل الفواتير تلقائياً وتأخذ رقمها التسلسلي عند الترحيل.' : 'أنت بلا اتصال. تبقى الفواتير محفوظة على هذا الجهاز وتُرحَّل تلقائياً عند عودة الإنترنت. لا تمسح بيانات المتصفح قبل ذلك.'),
+      queue.length ? h('table', { class: 'mini' }, h('tbody', {}, ...queue.map((q) => h('tr', {},
+        h('td', { class: 'num' }, q.doc.number), h('td', { class: 'num' }, formatDate(q.doc.doc_date)), h('td', { class: 'num' }, money(q.doc.total_fils)),
+        h('td', {}, q.status === 'failed' ? h('span', { class: 'tag bad' }, 'تعذّر الترحيل') : h('span', { class: 'tag info' }, 'بانتظار الترحيل'), q.error ? h('div', { class: 'neg', style: 'font-weight:400' }, q.error) : null),
+        h('td', {}, h('div', { style: 'display:flex;gap:4px;flex-wrap:wrap' },
+          h('button', { class: 'btn small', type: 'button', onclick: () => printDocument(q.doc, 'thermal') }, 'طباعة'),
+          q.status === 'failed' ? h('button', { class: 'btn small', type: 'button', onclick: async () => { await retryEntry(q.offline_id); draw(); } }, 'إعادة المحاولة') : null,
+          h('button', { class: 'btn small', type: 'button', onclick: async () => {
+            if (!(await confirmDialog({ title: `حذف ${q.doc.number}`, message: 'تُحذف الفاتورة من هذا الجهاز ولا تُرحَّل. استخدمه فقط إن أُلغي البيع فعلاً.', confirmLabel: 'حذف الفاتورة', danger: true }))) return;
+            await discardEntry(q.offline_id);
+            draw();
+          } }, 'حذف'))))))) : h('p', {}, 'لا فواتير بانتظار الترحيل.'));
+  };
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  draw();
+}
+window.addEventListener('offline-change', drawNet);
+window.addEventListener('offline-synced', (e) => toast(`عاد الاتصال: رُحّلت ${e.detail.sent} فاتورة بيعت بلا اتصال.`));
+document.getElementById('sync-btn').addEventListener('click', openQueue);
+
 async function boot() {
   try {
     await loadSession();
@@ -136,6 +205,7 @@ async function boot() {
   }
   tickClock();
   setInterval(tickClock, 60_000);
+  if (!window.__DEMO__) { initOffline(); drawNet(); }
   window.addEventListener('hashchange', render);
   document.getElementById('help-btn').addEventListener('click', () => openHelp(currentRoute));
   document.getElementById('alerts-btn').addEventListener('click', openAlerts);
