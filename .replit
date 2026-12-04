@@ -1,4 +1,4 @@
-modules = ["web", "nodejs-22"]
+modules = ["web", "nodejs-22", "postgresql-16"]
 # يشغّل النسخة المحلية دون استبدال تعديلات مساحة العمل بنسخة GitHub.
 run = ["sh", "-c", "PORT=5000 REQUIRE_SETUP=1 npm start"]
 
