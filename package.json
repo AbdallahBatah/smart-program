@@ -12,7 +12,9 @@
     "test": "node --disable-warning=ExperimentalWarning --test",
     "seed:demo": "node --disable-warning=ExperimentalWarning scripts/seed-demo.js",
     "import:items": "node --disable-warning=ExperimentalWarning scripts/import-items.js",
-    "import:dump": "node --disable-warning=ExperimentalWarning scripts/import-dump.js"
+    "import:dump": "node --disable-warning=ExperimentalWarning scripts/import-dump.js",
+    "db:prepare:dev": "node --disable-warning=ExperimentalWarning scripts/prepare-postgres-dev.js",
+    "db:import:dev": "node --disable-warning=ExperimentalWarning scripts/import-sqlite-to-postgres.js"
   },
   "dependencies": {
     "pg": "^8.23.1"
