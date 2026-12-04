@@ -2,6 +2,7 @@ import { api } from '../api.js';
 import { h, money, formatDate, toast, setChildren, crudToolbar, confirmDialog } from '../ui.js';
 import { takeEdit } from '../edit-bus.js';
 import { checkInteractions } from '../ai-tools.js';
+import { autoSend } from '../jofotara-ui.js';
 import { toFils, fromFils } from '../pricing.js';
 import { calcSale, parseSaleQty } from '../docs-calc.js';
 import { itemPicker } from '../item-picker.js';
@@ -273,6 +274,8 @@ export async function salesPage(view) {
       lastSaved = { doc, change: got > doc.total_fils && payments.some((p) => p.method === 'cash') ? got - doc.total_fils : 0 };
       toast(t.editDoc ? `عُدّلت الفاتورة ${doc.number} وأصبحت قيمتها ${money(doc.total_fils)}` : `حُفظت الفاتورة ${doc.number} بقيمة ${money(doc.total_fils)}`);
       lastSaved.edited = !!t.editDoc;
+      // الإرسال إلى الفوترة في الخلفية: لا يؤخر الزبون التالي. عند الاعتماد يُحدَّث الإيصال ليحمل رمز QR.
+      autoSend(doc).then(async (r) => { if (r?.ok && lastSaved?.doc.id === doc.id) { lastSaved.doc = await api.get(`/api/documents/${doc.id}`); } });
       documentsChanged();
       for (const name of doc.controlled_items || []) toast(`«${name}» دواء مراقب: سجّل بيانات الوصفة.`, 'warning');
       tabs.splice(activeTab, 1);

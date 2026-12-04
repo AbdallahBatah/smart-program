@@ -1,5 +1,6 @@
 import { api, lookups, refreshLookups } from '../api.js';
 import { usersCard, can } from '../auth-ui.js';
+import { jofotaraCard } from '../jofotara-ui.js';
 import { h, toast, confirmDialog, promptDialog, setChildren } from '../ui.js';
 
 const METHODS = [
@@ -206,6 +207,7 @@ export async function definitionsPage(view, { onLookupsChanged }) {
     setChildren(grid, 
       can('definitions') ? general() : null,
       can('users') ? usersCard() : null,
+      can('definitions') ? jofotaraCard() : null,
       can('definitions') ? importCard() : null,
       pricingRules(),
       simpleList({ title: 'الموردون والوكلاء', path: '/api/suppliers', rows: lookups.suppliers, label: 'مورد' }),

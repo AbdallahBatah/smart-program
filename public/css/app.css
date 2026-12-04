@@ -534,3 +534,10 @@ dialog.ask { border: 0; border-radius: 14px; box-shadow: 0 20px 60px rgba(7, 46,
 
 /* المحاسبة */
 .bs-head { margin: 14px 0 4px; font-size: 13.5px; color: var(--green-deep); }
+
+/* الفوترة الوطنية */
+.einv-panel { display: flex; gap: 14px; align-items: center; padding: 12px 14px; margin: 10px 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.einv-qr { width: 120px; flex: none; text-align: center; } .einv-qr small { display: none; }
+.qr { width: 100%; height: auto; display: block; }
+.paper .p-qr { width: 34mm; margin: 8px auto 4px; text-align: center; } .paper .p-qr small { display: block; font-size: 9px; margin-top: 2px; }
+.paper.a4 .p-qr { width: 38mm; }

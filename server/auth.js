@@ -33,6 +33,8 @@ export function requiredPermission(method, path) {
   if (path.startsWith('/api/documents')) return method === 'DELETE' ? 'docs_delete' : null;
   if (path.startsWith('/api/cash') || path.startsWith('/api/accounts') || path.startsWith('/api/cheques')) return 'cash';
   if (path.startsWith('/api/insurance') || path.startsWith('/api/patients')) return write ? 'insurance' : null;
+  if (path.startsWith('/api/jofotara/settings')) return write ? 'definitions' : null;
+  if (path.startsWith('/api/jofotara')) return 'sales';
   if (path.startsWith('/api/accounting')) return 'accounting';
   if (path.startsWith('/api/reports') || path.startsWith('/api/dashboard')) return 'reports';
   if (path.startsWith('/api/ai')) return 'ai';

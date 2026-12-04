@@ -48,7 +48,7 @@ export function registerImport(router, db) {
       if (current.items || current.documents) {
         tx(db, () => {
           for (const t of WIPE) db.prepare(`DELETE FROM ${t}`).run();
-          db.prepare("DELETE FROM settings WHERE key LIKE 'seq_%'").run();
+          db.prepare("DELETE FROM settings WHERE key LIKE 'seq_%' AND key <> 'seq_einv'").run();
         });
       }
       applySmartDump(db, prepared);

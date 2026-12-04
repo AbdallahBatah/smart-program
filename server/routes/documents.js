@@ -66,6 +66,7 @@ export function loadDocument(db, id) {
 export function reverseDocument(db, doc) {
   if (doc.legacy) throw bad('مستندات الأرشيف منقولة من البرنامج القديم للعرض فقط، ولا تُعدَّل ولا تُحذف.');
   if (doc.status !== 'posted') throw bad('المستند محذوف مسبقاً.');
+  if (['SUBMITTED', 'ALREADY_SUBMITTED'].includes(doc.einv_status)) throw bad('الفاتورة معتمدة في نظام الفوترة الوطني، فلا تُعدَّل ولا تُحذف. صحّحها بمرتجع بيع مرتبط بها.');
   if (doc.claim_id) throw bad('الفاتورة داخلة في مطالبة تأمين، فلا تُعدَّل ولا تُحذف. ألغِ المطالبة أولاً.');
   const lines = db.prepare('SELECT l.*, i.name AS item_name FROM document_lines l JOIN items i ON i.id = l.item_id WHERE l.document_id = ?').all(doc.id);
   if (doc.type === 'sale') {

@@ -1,5 +1,6 @@
 import { lookups } from './api.js';
 import { h, money, formatDate, toast } from './ui.js';
+import { einvQr } from './jofotara-ui.js';
 
 const PAY = { cash: 'نقدي', card: 'بطاقة', cliq: 'CLIQ', wallet: 'محفظة', credit: 'ذمم', insurance: 'تأمين', split: 'مقسّم', loan: 'إعارة' };
 const UNIT = { strip: 'شريط', pill: 'حبة' };
@@ -42,6 +43,7 @@ function paper(doc, format) {
       row(isSale ? 'منها ضريبة' : 'الضريبة', money(doc.tax_fils)),
       row('النهائي', money(doc.total_fils), true),
       ...(doc.payments || []).map((p) => row(PAY[p.method] || p.method, money(p.amount_fils)))),
+    einvQr(doc, 'p-qr'),
     h('div', { class: 'p-foot' }, isSale ? 'شكراً لزيارتكم' : (doc.notes || '')));
 }
 

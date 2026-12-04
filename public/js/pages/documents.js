@@ -1,6 +1,7 @@
 import { api } from '../api.js';
 import { h, money, formatDate, toast, debounce, setChildren, promptDialog, confirmDialog, crudToolbar } from '../ui.js';
 import { requestEdit } from '../edit-bus.js';
+import { einvPanel } from '../jofotara-ui.js';
 import { printDocument } from '../print.js';
 
 export const PAY_LABEL = { cash: 'نقدي', card: 'بطاقة', cliq: 'CLIQ', wallet: 'محفظة', credit: 'ذمم', insurance: 'تأمين', split: 'مقسّم', loan: 'إعارة', none: '—' };
@@ -107,6 +108,7 @@ export async function openDocument(id, { saved = null } = {}) {
       h('button', { class: 'btn small', type: 'button', onclick: () => printDocument(doc, 'a4') }, 'طباعة A4')),
     h('div', { class: 'drawer-body' },
       saved ? h('div', { class: 'saved-banner', role: 'status' }, h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'), h('div', {}, h('b', {}, saved.title), h('div', {}, saved.text))) : null,
+      einvPanel(doc, () => go(doc.id)),
       h('section', { class: 'card' }, h('div', { class: 'kv' },
         kv('التاريخ', h('span', { class: 'num' }, formatDate(doc.doc_date), doc.doc_time ? ` ${doc.doc_time}` : '')),
         doc.user_name ? kv('المستخدم', doc.user_name) : null,
