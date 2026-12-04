@@ -93,6 +93,7 @@ export function openDb(path = process.env.DB_PATH || join(here, '..', 'data', 'p
     if (version() < target) runScript(db, readFileSync(join(here, 'migrations', file), 'utf8'), target);
   }
   if (version() < 4) migrateToV4(db);
+  if (version() < 5) runScript(db, readFileSync(join(here, 'migrations', '005-vouchers.sql'), 'utf8'), 5);
   return db;
 }
 

@@ -1,6 +1,7 @@
 import { api, lookups, refreshLookups } from '../api.js';
 import { h, money, formatDate, toast, confirmDialog, promptDialog, debounce, setChildren } from '../ui.js';
 import { toFils, fromFils, suggestSalePrice, suggestRetailPrices, marginPct } from '../pricing.js';
+import { editLot, openMovements } from './item-tools.js';
 
 const root = () => document.getElementById('drawer-root');
 let activeDestroy = null;
@@ -306,12 +307,16 @@ export async function openItemCard(itemId, { onSaved } = {}) {
     isNew ? null : h('section', { class: 'card' }, h('h3', {}, 'التشغيلات والرصيد: ', h('span', { class: 'num' }, item.stock_text)),
       item.lots.length
         ? h('table', { class: 'mini' },
-            h('thead', {}, h('tr', {}, h('th', {}, 'الانتهاء'), h('th', { class: 'end' }, 'الكمية'), h('th', { class: 'end' }, 'التكلفة'), h('th', { class: 'end' }, 'سعر البيع'))),
+            h('thead', {}, h('tr', {}, h('th', {}, 'الانتهاء'), h('th', { class: 'end' }, 'الكمية'), h('th', { class: 'end' }, 'التكلفة'), h('th', { class: 'end' }, 'سعر البيع'), h('th', {}))),
             h('tbody', {}, ...item.lots.map((l) => h('tr', {},
               h('td', { class: 'num' }, formatDate(l.expiry)),
               h('td', { class: 'end num' }, l.qty_text),
               h('td', { class: 'end num' }, money(l.cost_fils)),
-              h('td', { class: 'end num' }, money(l.sale_fils))))))
+              h('td', { class: 'end num' }, money(l.sale_fils)),
+              h('td', { class: 'end' }, h('button', {
+                class: 'btn small', type: 'button', title: 'تعديل تاريخ الانتهاء وسعر البيع',
+                onclick: async () => { if (await editLot(item, l)) { destroy(); openItemCard(item.id, { onSaved }); onSaved?.(item); } },
+              }, 'تعديل'))))))
         : h('div', { class: 'muted' }, 'لا رصيد لهذه المادة. يدخل الرصيد من فاتورة المشتريات أو سند الإدخال.')),
 
     isNew ? null : h('section', { class: 'card' }, h('h3', {}, 'البدائل'),
@@ -333,6 +338,7 @@ export async function openItemCard(itemId, { onSaved } = {}) {
     h('div', { class: 'drawer-foot' },
       saveBtn,
       h('button', { class: 'btn', type: 'button', onclick: close }, 'تراجع'),
+      isNew ? null : h('button', { class: 'btn', type: 'button', onclick: () => openMovements(item) }, 'حركة المادة'),
       h('div', { class: 'spacer' }),
       isNew ? null : h('button', { class: 'btn danger', type: 'button', onclick: remove }, 'حذف المادة')));
   const scrim = h('div', { class: 'scrim', onclick: close });

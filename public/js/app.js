@@ -5,11 +5,12 @@ import { definitionsPage } from './pages/definitions.js';
 import { purchasesPage } from './pages/purchases.js';
 import { salesPage } from './pages/sales.js';
 import { invoicesPage } from './pages/documents.js';
+import { vouchersPage } from './pages/vouchers.js';
 import { openHelp } from './help.js';
 import { api } from './api.js';
 import { notifications, onNotification } from './ui.js';
 
-const routes = { sales: salesPage, purchases: purchasesPage, invoices: invoicesPage, items: itemsPage, definitions: definitionsPage };
+const routes = { sales: salesPage, purchases: purchasesPage, returns: vouchersPage, invoices: invoicesPage, items: itemsPage, definitions: definitionsPage };
 const HOME = 'sales';
 const view = document.getElementById('view');
 let cleanup = null;

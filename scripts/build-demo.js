@@ -14,9 +14,9 @@ const read = (p) => readFileSync(join(root, p), 'utf8');
 const modules = [
   ['public/js/pricing.js'], ['public/js/docs-calc.js'], ['public/js/ui.js'],
   ['scripts/demo-api.js', 'public/js/api.js'], ['public/js/print.js'], ['public/js/help.js'],
-  ['public/js/item-picker.js'], ['public/js/pages/item-card.js'], ['public/js/pages/items.js'],
-  ['public/js/pages/definitions.js'], ['public/js/pages/documents.js'], ['public/js/pages/purchases.js'],
-  ['public/js/pages/sales.js'], ['public/js/app.js'],
+  ['public/js/item-picker.js'], ['public/js/pages/documents.js'], ['public/js/pages/item-tools.js'],
+  ['public/js/pages/item-card.js'], ['public/js/pages/items.js'], ['public/js/pages/definitions.js'],
+  ['public/js/pages/purchases.js'], ['public/js/pages/vouchers.js'], ['public/js/pages/sales.js'], ['public/js/app.js'],
 ];
 
 function wrap([file, alias = file]) {

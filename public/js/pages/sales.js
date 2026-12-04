@@ -5,6 +5,7 @@ import { calcSale, parseSaleQty } from '../docs-calc.js';
 import { itemPicker } from '../item-picker.js';
 import { PAY_LABEL, openDocument } from './documents.js';
 import { printDocument } from '../print.js';
+import { openPriceCheck } from './item-tools.js';
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const UNIT_LABEL = { strip: 'شريط', pill: 'حبة' };
@@ -344,6 +345,7 @@ export async function salesPage(view) {
     if (document.querySelector('dialog[open]')) return;
     if (document.getElementById('drawer-root').childElementCount) return;
     if (e.key === 'F2') { e.preventDefault(); picker.focus(); }
+    else if (e.key === 'F7') { e.preventDefault(); openPriceCheck(); }
     else if (e.key === 'F8') { e.preventDefault(); if (lastSaved) printDocument(lastSaved.doc, 'thermal'); else toast('لا فاتورة محفوظة في هذه الجلسة لطباعتها.', 'info'); }
     else if (e.key === 'F9') { e.preventDefault(); pay('cash'); }
     else if (e.key === 'F10') { e.preventDefault(); pay('card'); }
@@ -353,6 +355,7 @@ export async function salesPage(view) {
 
   view.append(
     h('div', { class: 'page-head' }, h('h1', {}, 'البيع'), h('div', { class: 'spacer' }), todayBox,
+      h('button', { class: 'btn small', title: 'عرض السعر والرصيد والبدائل بلا إنشاء فاتورة', onclick: openPriceCheck }, 'فحص سعر', h('kbd', {}, 'F7')),
       h('button', { class: 'btn small', title: 'عرض آخر فاتورة بيع والتنقل بين الفواتير بالأسهم', onclick: openLastSale }, 'آخر فاتورة')),
     tabBar,
     h('div', { class: 'pos' },

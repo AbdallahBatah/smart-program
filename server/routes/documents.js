@@ -3,10 +3,10 @@ import { bad, notFound, intParam, readJson } from '../http.js';
 import { calcPurchase, calcSale, parseSaleQty, formatSaleQty } from '../../public/js/docs-calc.js';
 import { stockText } from './items.js';
 
-export const PREFIX = { purchase: 'PUR', stock_in: 'IN', sale: 'SAL', sale_return: 'RSL', purchase_return: 'RPU', stock_out: 'OUT' };
+export const PREFIX = { purchase: 'PUR', stock_in: 'IN', sale: 'SAL', sale_return: 'RSL', purchase_return: 'RPU', stock_out: 'OUT', dispose: 'DSP' };
 export const TYPE_LABEL = {
   purchase: 'فاتورة مشتريات', stock_in: 'سند إدخال', sale: 'فاتورة مبيعات',
-  sale_return: 'مرتجع بيع', purchase_return: 'مرتجع شراء', stock_out: 'سند إخراج',
+  sale_return: 'مرتجع بيع', purchase_return: 'مرتجع شراء', stock_out: 'سند إخراج', dispose: 'سند إتلاف',
 };
 const PAY_METHODS = ['cash', 'card', 'cliq', 'wallet', 'credit'];
 
@@ -14,7 +14,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 const isDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
 const perBoxOf = (item) => Math.max(1, item.strips_per_box) * Math.max(1, item.pills_per_strip);
 
-function nextNumber(db, type) {
+export function nextNumber(db, type) {
   const key = `seq_${type}`;
   const seq = Number(getSetting(db, key, '0')) + 1;
   setSetting(db, key, seq);
@@ -31,7 +31,7 @@ function baseQty(text, item, label, lineNo, { allowZero = false } = {}) {
   return q.boxes * perBox + q.units;
 }
 
-function loadDocument(db, id) {
+export function loadDocument(db, id) {
   const doc = db
     .prepare(
       `SELECT d.*, s.name AS supplier_name FROM documents d LEFT JOIN suppliers s ON s.id = d.supplier_id WHERE d.id = ?`
@@ -53,7 +53,8 @@ function loadDocument(db, id) {
     type_label: TYPE_LABEL[doc.type],
     lines: db
       .prepare(
-        `SELECT l.*, i.name AS item_name, i.code AS item_code
+        `SELECT l.*, i.name AS item_name, i.code AS item_code,
+                (SELECT COALESCE(SUM(r.qty_base), 0) FROM document_lines r WHERE r.source_line_id = l.id) AS returned_base
          FROM document_lines l JOIN items i ON i.id = l.item_id WHERE l.document_id = ? ORDER BY l.line_no`
       )
       .all(id),

@@ -123,3 +123,25 @@ export function debounce(fn, ms = 220) {
     timer = setTimeout(() => fn(...args), ms);
   };
 }
+
+// حوار اختيار من قائمة (تشغيلات، بدائل). options: [{ value, cells: [td...] }]. يعيد القيمة أو null.
+export function chooseOption({ title, message, options, emptyLabel = 'لا خيارات.' }) {
+  return new Promise((resolve) => {
+    const dialog = h('dialog', { class: 'ask', style: 'width:min(560px,94vw)' },
+      h('h3', {}, title), message ? h('p', { class: 'muted' }, message) : null,
+      options.length
+        ? h('table', { class: 'mini' }, h('tbody', {}, ...options.map((o, i) => h('tr', {
+            tabIndex: 0, style: 'cursor:pointer', onclick: () => dialog.close(String(i)),
+            onkeydown: (e) => { if (e.key === 'Enter') dialog.close(String(i)); },
+          }, ...o.cells))))
+        : h('p', {}, emptyLabel),
+      h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: () => dialog.close('') }, 'إغلاق')));
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      resolve(dialog.returnValue === '' ? null : options[Number(dialog.returnValue)]?.value ?? null);
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    dialog.querySelector('tr[tabindex]')?.focus();
+  });
+}

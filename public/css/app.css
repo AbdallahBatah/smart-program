@@ -375,3 +375,7 @@ dialog.print-preview { width: min(860px, 96vw); }
   body[data-print="thermal"] { width: 72mm; }
 }
 @media (max-width: 900px) { .side-tools { flex-direction: row; } }
+
+/* فحص السعر */
+.price-card { background: var(--green-soft); border: 1px solid #a9d3c0; border-radius: var(--radius); padding: 12px 14px; }
+.price-big { font-size: 38px; font-weight: 700; color: var(--green); line-height: 1.2; }

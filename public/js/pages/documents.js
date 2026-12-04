@@ -2,7 +2,11 @@ import { api } from '../api.js';
 import { h, money, formatDate, toast, debounce, setChildren, promptDialog } from '../ui.js';
 import { printDocument } from '../print.js';
 
-export const PAY_LABEL = { cash: 'نقدي', card: 'بطاقة', cliq: 'CLIQ', wallet: 'محفظة', credit: 'ذمم', split: 'مقسّم', loan: 'إعارة' };
+export const PAY_LABEL = { cash: 'نقدي', card: 'بطاقة', cliq: 'CLIQ', wallet: 'محفظة', credit: 'ذمم', split: 'مقسّم', loan: 'إعارة', none: '—' };
+const REASON_LABEL = {
+  owner: 'سحوبات المالك', loan_out: 'إعارة لصيدلية', loan_return: 'رد إعارة', sample: 'عينات وهدايا', correction: 'تصحيح مخزون',
+  expired: 'منتهي الصلاحية', damaged: 'تالف أو مكسور', recalled: 'مسحوب من السوق', other: 'سبب آخر',
+};
 const UNIT_LABEL = { strip: 'شريط', pill: 'حبة' };
 const PAGE = 50;
 
@@ -74,8 +78,9 @@ export async function openDocument(id, { saved = null } = {}) {
         kv('التاريخ', h('span', { class: 'num' }, formatDate(doc.doc_date), doc.doc_time ? ` ${doc.doc_time}` : '')),
         doc.user_name ? kv('المستخدم', doc.user_name) : null,
         kv(isSale ? 'الحساب' : 'المورد', isSale ? doc.party_name : doc.supplier_name),
-        isSale ? null : kv('رقم فاتورة المورد', doc.ref_no && h('span', { class: 'num' }, doc.ref_no)),
+        !isSale && doc.ref_no ? kv('رقم فاتورة المورد', h('span', { class: 'num' }, doc.ref_no)) : null,
         kv('الدفع', PAY_LABEL[doc.pay_mode] || doc.pay_mode),
+        doc.reason ? kv('السبب', REASON_LABEL[doc.reason] || doc.reason) : null,
         doc.due_date ? kv('الاستحقاق', h('span', { class: 'num' }, formatDate(doc.due_date))) : null,
         doc.notes ? kv('ملاحظات', doc.notes) : null)),
       h('section', { class: 'card' },
@@ -177,7 +182,7 @@ export async function invoicesPage(view) {
   view.append(h('div', { class: 'page-head' }, h('h1', {}, 'كشف الفواتير')));
   documentList(view, {
     types: [['sale', 'فاتورة مبيعات'], ['purchase', 'فاتورة مشتريات'], ['stock_in', 'سند إدخال'],
-      ['sale_return', 'مرتجع بيع'], ['purchase_return', 'مرتجع شراء'], ['stock_out', 'سند إخراج']],
+      ['sale_return', 'مرتجع بيع'], ['purchase_return', 'مرتجع شراء'], ['stock_out', 'سند إخراج'], ['dispose', 'سند إتلاف']],
   });
   return () => document.getElementById('drawer-root').replaceChildren();
 }

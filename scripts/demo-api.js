@@ -350,7 +350,7 @@ function handle(method, path, body = {}) {
     Object.assign(item, next);
     return fullItem(id);
   }
-  fail('المسار غير موجود');
+  fail('هذه الخاصية تعمل في البرنامج الفعلي على Replit، وليست في النسخة التجريبية.');
 }
 
 // ---------- المستندات (نسخة مبسطة من منطق الخادم) ----------
