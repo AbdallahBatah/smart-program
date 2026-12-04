@@ -1,6 +1,7 @@
 import { api, lookups, refreshLookups } from '../api.js';
 import { h, money, toast, confirmDialog, promptDialog, setChildren, crudToolbar } from '../ui.js';
 import { takeEdit } from '../edit-bus.js';
+import { readSupplierInvoice } from '../ai-tools.js';
 import { toFils, fromFils, suggestSalePrice, bonusEffectivePct } from '../pricing.js';
 import { calcPurchase, parseSaleQty } from '../docs-calc.js';
 import { itemPicker } from '../item-picker.js';
@@ -18,6 +19,10 @@ export async function purchasesPage(view) {
       h('div', { class: 'page-head' },
         h('h1', {}, 'المشتريات'),
         h('div', { class: 'spacer' }),
+        h('button', { class: 'btn', title: 'صوّر فاتورة المورد ليقرأها المساعد الذكي ويجهّزها للإدخال', onclick: async () => {
+          const scan = await readSupplierInvoice();
+          if (scan) showEditor('purchase', null, scan);
+        } }, 'قراءة فاتورة بالصورة'),
         h('button', { class: 'btn', onclick: () => showEditor('stock_in') }, 'سند إدخال', h('kbd', {}, 'F3'))),
       h('div', { class: 'crud-bar' },
         crudToolbar({
@@ -30,7 +35,8 @@ export async function purchasesPage(view) {
   }
 
   // editDoc: مستند محفوظ يُحمَّل للتعديل ويحتفظ برقمه عند الحفظ.
-  async function showEditor(initialType, editDoc = null) {
+  // scan: فاتورة قرأها المساعد الذكي من صورة، تُحمَّل للمراجعة ثم الحفظ.
+  async function showEditor(initialType, editDoc = null, scan = null) {
     cleanupEditor?.();
     let type = editDoc ? editDoc.type : initialType;
     let lines = [];
@@ -258,8 +264,7 @@ export async function purchasesPage(view) {
       if (!ok) return;
       try {
         await api.del(`/api/documents/${editDoc.id}`);
-        toast(`حُذف ${editDoc.type_label} ${editDoc.number}`);
-        showList();
+        showEditor(editDoc.type);
       } catch (err) {
         toast(err.message, 'error');
       }
@@ -280,7 +285,7 @@ export async function purchasesPage(view) {
         crudToolbar({
           new: { title: 'بدء فاتورة جديدة', run: async () => { if (!lines.length || (await cancel())) showEditor(type); } },
           edit: { disabled: true, title: editDoc ? 'أنت تعدّل هذه الفاتورة الآن' : 'افتح فاتورة محفوظة من القائمة لتعديلها' },
-          delete: editDoc ? { title: 'حذف هذه الفاتورة المحفوظة', run: removeSaved } : { disabled: true, title: 'الفاتورة لم تُحفظ بعد. استخدم «تراجع» لإلغائها' },
+          delete: editDoc ? { title: 'حذف هذه الفاتورة المحفوظة', run: removeSaved } : { title: 'حذف الفاتورة الحالية والبدء من جديد', run: () => showEditor(type) },
           save: { key: 'Ctrl+S', run: save },
           cancel: { title: editDoc ? 'إلغاء التعديل' : 'إلغاء الفاتورة', run: cancel },
         }).el,
@@ -330,6 +335,22 @@ export async function purchasesPage(view) {
             sale: fromFils(l.sale_fils), saleManual: true, expiry: l.expiry || '',
           });
         });
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }
+    if (scan) {
+      supplier.value = scan.supplier?.name || '';
+      refNo.value = scan.ref_no || '';
+      if (scan.date) docDate.value = scan.date;
+      try {
+        const items = await Promise.all(scan.lines.map((l) => api.get(`/api/items/${l.item_id}`)));
+        scan.lines.forEach((l, i) => addLine(items[i], {
+          qty: String(l.qty || 1), bonus: l.bonus ? String(l.bonus) : '', cost: l.cost ? l.cost.toFixed(3) : fromFils(items[i].cost_fils),
+          disc: l.discount_pct ? String(l.discount_pct) : '', expiry: l.expiry || '',
+          ...(l.sale ? { sale: l.sale.toFixed(3), saleManual: true } : {}),
+        }));
+        toast(`حُمّلت ${scan.lines.length} مادة من صورة الفاتورة. راجعها ثم احفظ.`, 'info');
       } catch (err) {
         toast(err.message, 'error');
       }

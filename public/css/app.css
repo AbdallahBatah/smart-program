@@ -397,3 +397,53 @@ dialog.print-preview { width: min(860px, 96vw); }
 .crud-save:not(:disabled) kbd { background: rgba(255,255,255,.22); }
 .crud-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
 .editing-note { background: var(--amber-soft); color: var(--amber); border: 1px solid #ecd9a8; border-radius: var(--radius); padding: 6px 12px; font-size: 13px; }
+
+/* شعار الصيدلية */
+.brand-logo { width: 40px; height: 40px; object-fit: contain; background: #fff; border-radius: 8px; padding: 3px; flex: none; }
+.logo-field { display: flex; align-items: center; gap: 12px; }
+.logo-preview { width: 84px; height: 84px; border: 1px dashed var(--line, #cfd8d4); border-radius: 10px; display: grid; place-items: center; background: #fff; overflow: hidden; font-size: 12px; }
+.logo-preview img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.logo-actions { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.paper .p-logo { display: block; margin: 0 auto 6px; max-height: 70px; max-width: 60%; object-fit: contain; }
+.paper.a4 .p-logo { max-height: 90px; }
+.paper .p-contact { font-size: 11px; }
+
+/* المساعد الذكي ولوحة المؤشرات */
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); margin-bottom: 12px; overflow: hidden; }
+.kpi { padding: 12px 16px; border-inline-start: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+.kpi small { color: var(--muted); font-size: 12.5px; }
+.kpi b { font-size: 20px; }
+.kpi span { font-size: 12px; color: var(--muted); }
+.kpi.warn b { color: var(--amber); } .kpi.bad b { color: var(--red); }
+.dash-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.dash-grid .card { margin-bottom: 12px; }
+@media (max-width: 900px) { .dash-grid { grid-template-columns: 1fr; } }
+.bars { display: flex; align-items: flex-end; gap: 6px; height: 150px; padding-top: 6px; }
+.bar { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
+.bar i { display: block; width: 100%; max-width: 28px; background: var(--green); border-radius: 3px 3px 0 0; }
+.bar span { font-size: 11px; color: var(--muted); }
+button.link { all: unset; cursor: pointer; color: var(--green-deep); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+button.link:hover { color: var(--green); } button.link:focus-visible { outline: 2px solid var(--green); }
+.chat-quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.chat-thread { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow: auto; margin-bottom: 10px; }
+.chat-msg { padding: 8px 12px; border-radius: 8px; white-space: pre-wrap; line-height: 1.7; max-width: 92%; }
+.chat-msg.user { background: var(--green-soft); align-self: flex-start; }
+.chat-msg.assistant { background: var(--paper); border: 1px solid var(--line); align-self: flex-end; }
+.chat-msg.wait { color: var(--muted); } .chat-msg.error { background: var(--red-soft); border-color: transparent; color: var(--red); }
+.chat-box { display: flex; gap: 8px; align-items: flex-end; }
+.chat-box textarea { flex: 1; resize: vertical; font: inherit; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); }
+.ai-body { margin-top: 10px; line-height: 1.7; }
+.ai-dialog .ai-body { max-height: 62vh; overflow: auto; }
+.ai-wait { color: var(--muted); } .ai-error { color: var(--red); background: var(--red-soft); padding: 8px 12px; border-radius: var(--radius); }
+.ai-note { font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 8px; margin-top: 12px; }
+.ai-summary { padding: 8px 12px; border-radius: var(--radius); font-weight: 600; }
+.ai-summary.ok { background: var(--green-soft); color: var(--green-deep); } .ai-summary.warn { background: var(--amber-soft); color: var(--amber); }
+.ai-sec { margin-top: 10px; } .ai-sec h4 { font-size: 13.5px; margin: 0 0 4px; } .ai-sec ul { margin: 0; padding-inline-start: 20px; } .ai-sec p { margin: 0; }
+.ai-sec.warn h4 { color: var(--red); }
+.ai-interaction { border-inline-start: 4px solid var(--blue); padding: 6px 12px; margin-top: 10px; background: var(--paper); }
+.ai-interaction.bad { border-color: var(--red); } .ai-interaction.warn { border-color: var(--amber); }
+.ai-interaction p { margin: 4px 0 0; } .ai-pair { display: flex; gap: 8px; align-items: center; } .ai-advice { font-weight: 600; }
+.ai-suggest { padding: 6px 0; border-top: 1px solid var(--line); } .ai-stock { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.ai-chip { background: var(--green-soft); border-radius: 99px; padding: 2px 10px; font-size: 12.5px; }
+.ai-invoice-head { display: flex; flex-wrap: wrap; gap: 18px; margin-bottom: 8px; }
+tr.ai-unmatched td { background: var(--amber-soft); }

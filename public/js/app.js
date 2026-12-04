@@ -6,11 +6,12 @@ import { purchasesPage } from './pages/purchases.js';
 import { salesPage } from './pages/sales.js';
 import { invoicesPage } from './pages/documents.js';
 import { vouchersPage } from './pages/vouchers.js';
+import { assistantPage } from './pages/assistant.js';
 import { openHelp } from './help.js';
 import { api } from './api.js';
 import { notifications, onNotification } from './ui.js';
 
-const routes = { sales: salesPage, purchases: purchasesPage, returns: vouchersPage, invoices: invoicesPage, items: itemsPage, definitions: definitionsPage };
+const routes = { assistant: assistantPage, sales: salesPage, purchases: purchasesPage, returns: vouchersPage, invoices: invoicesPage, items: itemsPage, definitions: definitionsPage };
 const HOME = 'sales';
 const view = document.getElementById('view');
 let cleanup = null;
@@ -20,6 +21,10 @@ let systemAlerts = [];
 function showPharmacyName() {
   const name = lookups.settings.pharmacy_name || 'الصيدلية';
   document.getElementById('pharmacy-name').textContent = name;
+  const logo = document.getElementById('pharmacy-logo');
+  logo.hidden = !lookups.settings.pharmacy_logo;
+  if (lookups.settings.pharmacy_logo) logo.src = lookups.settings.pharmacy_logo;
+  document.getElementById('brand-mark').style.display = lookups.settings.pharmacy_logo ? 'none' : '';
   document.title = `${name} | نظام الإدارة`;
 }
 

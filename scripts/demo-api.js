@@ -239,7 +239,10 @@ function handle(method, path, body = {}) {
   }
   if (head === 'settings') {
     if (!String(body.pharmacy_name ?? '').trim()) fail('اكتب اسم الصيدلية', 'name');
-    db.settings = { pharmacy_name: String(body.pharmacy_name).trim(), price_round_fils: Number(body.price_round_fils) || 10 };
+    db.settings = {
+      ...db.settings, pharmacy_name: String(body.pharmacy_name).trim(), price_round_fils: Number(body.price_round_fils) || 10,
+      ...Object.fromEntries(['pharmacy_logo', 'pharmacy_phone', 'pharmacy_address'].filter((k) => body[k] !== undefined).map((k) => [k, String(body[k] || '')])),
+    };
     return { ok: true };
   }
   if (head === 'taxes') {
@@ -272,6 +275,9 @@ function handle(method, path, body = {}) {
   }
 
   if (head === 'alerts') return systemAlerts();
+  if (head === 'dashboard') return dashboard();
+  if (head === 'ai' && second === 'status') return { enabled: false };
+  if (head === 'ai') fail('خصائص الذكاء الاصطناعي تعمل في البرنامج الفعلي بعد إضافة مفتاح ANTHROPIC_API_KEY، وليست في النسخة التجريبية.');
   if (head === 'purchases' && method === 'POST') return savePurchase(body);
   if (head === 'sales' && second === 'today') return salesToday();
   if (head === 'sales' && method === 'POST') return saveSale(body);
@@ -364,6 +370,49 @@ const DOC_PREFIX = { purchase: 'PUR', stock_in: 'IN', sale: 'SAL' };
 const DOC_LABEL = { purchase: 'فاتورة مشتريات', stock_in: 'سند إدخال', sale: 'فاتورة مبيعات' };
 const isoToday = () => new Date().toISOString().slice(0, 10);
 const taxOf = (item) => db.taxes.find((t) => t.id === item.tax_id).rate_pct;
+
+// لوحة المؤشرات محسوبة من بيانات النسخة التجريبية.
+function dashboard() {
+  const now = isoToday();
+  const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  const sales = db.docs.filter((d) => d.type === 'sale');
+  const sum = (docs) => {
+    const total = docs.reduce((s, d) => s + d.total_fils, 0);
+    const tax = docs.reduce((s, d) => s + (d.tax_fils || 0), 0);
+    const cost = docs.reduce((s, d) => s + (d.cost_fils || 0), 0);
+    return { invoices: docs.length, total_fils: total, tax_fils: tax, cost_fils: cost, returns_fils: 0, profit_fils: total - tax - cost };
+  };
+  const item = (id) => db.items.find((i) => i.id === id);
+  const lotRow = (l) => {
+    const it = item(l.item_id);
+    const b = l.qty_base / perBox(it);
+    return { item_id: it.id, name: it.name, expiry: l.expiry, boxes: b, sale_fils: l.sale_fils, cost_value_fils: Math.round(b * l.cost_fils), days_left: Math.round((new Date(l.expiry) - new Date(now)) / 86400000) };
+  };
+  const live = db.lots.filter((l) => l.qty_base > 0 && l.expiry && item(l.item_id));
+  const near = live.filter((l) => l.expiry >= now && l.expiry <= day(90)).map(lotRow).sort((a, b) => a.expiry.localeCompare(b.expiry));
+  const expired = live.filter((l) => l.expiry < now).map(lotRow);
+  const byDay = {};
+  const top = {};
+  for (const d of sales) {
+    if (d.doc_date >= day(-13)) (byDay[d.doc_date] ||= { date: d.doc_date, invoices: 0, total_fils: 0 }, byDay[d.doc_date].invoices++, byDay[d.doc_date].total_fils += d.total_fils);
+    for (const l of d.lines) {
+      const it = item(l.item_id);
+      if (!it) continue;
+      top[it.id] ||= { id: it.id, name: it.name, boxes: 0, total_fils: 0 };
+      top[it.id].boxes += l.qty_base / perBox(it);
+      top[it.id].total_fils += l.total_fils || 0;
+    }
+  }
+  const stockOf = (id) => db.lots.filter((l) => l.item_id === id).reduce((s, l) => s + l.qty_base, 0);
+  const value = (rows) => ({ lots: rows.length, cost_fils: rows.reduce((s, r) => s + r.cost_value_fils, 0) });
+  return {
+    date: now, ai_enabled: false, today: sum(sales.filter((d) => d.doc_date === now)), month: sum(sales.filter((d) => d.doc_date >= `${now.slice(0, 7)}-01`)),
+    days: Object.values(byDay).sort((a, b) => a.date.localeCompare(b.date)), top_items: Object.values(top).sort((a, b) => b.total_fils - a.total_fils).slice(0, 8),
+    stock: { cost_fils: db.lots.reduce((s, l) => (item(l.item_id) ? s + Math.round((l.qty_base / perBox(item(l.item_id))) * l.cost_fils) : s), 0), items: new Set(db.lots.filter((l) => l.qty_base > 0).map((l) => l.item_id)).size },
+    near_expiry: near.slice(0, 12), near_expiry_total: value(near), expired: expired.slice(0, 8), expired_total: value(expired),
+    shortages: Object.values(top).filter((t) => stockOf(t.id) <= 0).map((t) => ({ item_id: t.id, name: t.name, sold_boxes: t.boxes })).slice(0, 8),
+  };
+}
 
 // يعكس أثر المستند على المخزون قبل حذفه أو تعديله.
 function reverseDoc(doc) {

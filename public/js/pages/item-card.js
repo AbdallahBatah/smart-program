@@ -1,4 +1,5 @@
 import { api, lookups, refreshLookups } from '../api.js';
+import { showItemInfo } from '../ai-tools.js';
 import { h, money, formatDate, toast, confirmDialog, promptDialog, debounce, setChildren, crudToolbar } from '../ui.js';
 import { toFils, fromFils, suggestSalePrice, suggestRetailPrices, marginPct } from '../pricing.js';
 import { editLot, openMovements } from './item-tools.js';
@@ -343,6 +344,7 @@ export async function openItemCard(itemId, { onSaved } = {}) {
       h('button', { class: 'btn ghost', type: 'button', onclick: close, 'aria-label': 'إغلاق' }, 'إغلاق', h('kbd', {}, 'Esc'))),
     h('div', { class: 'doc-toolbar' }, crud.el,
       h('div', { class: 'spacer' }),
+      isNew ? null : h('button', { class: 'btn small', type: 'button', title: 'الاستعمالات والجرعة والتحذيرات وإرشاد المريض من المساعد الذكي', onclick: () => showItemInfo(item) }, 'معلومات المادة'),
       isNew ? null : h('button', { class: 'btn small', type: 'button', onclick: () => openMovements(item) }, 'حركة المادة')),
     body);
   const scrim = h('div', { class: 'scrim', onclick: close });

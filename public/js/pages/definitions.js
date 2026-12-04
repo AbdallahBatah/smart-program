@@ -94,15 +94,53 @@ export async function definitionsPage(view, { onLookupsChanged }) {
     const name = h('input', { type: 'text', value: lookups.settings.pharmacy_name || '' });
     const round = h('select', {}, ...[[1, 'بدون تقريب'], [5, 'أقرب 5 فلوس'], [10, 'أقرب قرش (10 فلوس)'], [50, 'أقرب 5 قروش']].map(([value, text]) =>
       h('option', { value, selected: lookups.settings.price_round_fils === value }, text)));
+    const phone = h('input', { type: 'text', class: 'ltr', value: lookups.settings.pharmacy_phone || '' });
+    const address = h('input', { type: 'text', value: lookups.settings.pharmacy_address || '' });
+    // الشعار: يُصغَّر في المتصفح قبل الحفظ ليبقى خفيفاً على المطبوعات.
+    let logo = lookups.settings.pharmacy_logo || '';
+    const preview = h('div', { class: 'logo-preview' });
+    const removeBtn = h('button', { class: 'btn small', type: 'button', onclick: () => { logo = ''; drawLogo(); toast('أُزيل الشعار. اضغط «حفظ» للتثبيت.', 'info'); } }, 'إزالة الشعار');
+    const drawLogo = () => {
+      setChildren(preview, logo ? h('img', { src: logo, alt: 'شعار الصيدلية' }) : h('span', { class: 'muted' }, 'لا شعار'));
+      removeBtn.hidden = !logo;
+    };
+    const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, onchange: () => {
+      const f = file.files[0];
+      if (!f) return;
+      const img = new Image();
+      const url = URL.createObjectURL(f);
+      img.onload = () => {
+        const scale = Math.min(1, 480 / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        logo = canvas.toDataURL('image/png');
+        URL.revokeObjectURL(url);
+        drawLogo();
+        toast('اختير الشعار. اضغط «حفظ» ليظهر في البرنامج وعلى المطبوعات.', 'info');
+      };
+      img.onerror = () => toast('تعذر قراءة الصورة. اختر صورة PNG أو JPG.', 'error');
+      img.src = url;
+      file.value = '';
+    } });
+    drawLogo();
     return h('section', { class: 'card', style: 'grid-column: 1 / -1' },
       h('h3', {}, 'إعدادات عامة'),
       h('div', { class: 'fields' },
+        h('div', { class: 'field w3' }, h('label', {}, 'شعار الصيدلية'),
+          h('div', { class: 'logo-field' }, preview,
+            h('div', { class: 'logo-actions' },
+              h('button', { class: 'btn small', type: 'button', onclick: () => file.click() }, 'اختيار صورة'), removeBtn, file)),
+          h('div', { class: 'hint' }, 'يظهر في القائمة وعلى الفواتير والإيصالات المطبوعة.')),
         h('div', { class: 'field w6' }, h('label', {}, 'اسم الصيدلية'), name),
+        h('div', { class: 'field w3' }, h('label', {}, 'الهاتف'), phone),
+        h('div', { class: 'field w6' }, h('label', {}, 'العنوان'), address),
         h('div', { class: 'field' }, h('label', {}, 'تقريب السعر المقترح'), round),
         h('div', { class: 'field w2', style: 'justify-content:flex-end' }, h('button', {
           class: 'btn primary', onclick: async () => {
             try {
-              await api.put('/api/settings', { pharmacy_name: name.value, price_round_fils: Number(round.value) });
+              await api.put('/api/settings', { pharmacy_name: name.value, price_round_fils: Number(round.value), pharmacy_logo: logo, pharmacy_phone: phone.value, pharmacy_address: address.value });
               await changed();
               toast('حُفظت الإعدادات');
             } catch (err) {

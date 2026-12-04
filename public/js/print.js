@@ -11,7 +11,10 @@ function paper(doc, format) {
   const row = (label, value, strong = false) => h('div', { class: `p-row ${strong ? 'strong' : ''}` }, h('span', {}, label), h('span', { class: 'num' }, value));
   return h('div', { class: `paper ${thermal ? 'thermal' : 'a4'}` },
     h('div', { class: 'p-head' },
+      lookups.settings.pharmacy_logo ? h('img', { class: 'p-logo', src: lookups.settings.pharmacy_logo, alt: '' }) : null,
       h('div', { class: 'p-name' }, lookups.settings.pharmacy_name || 'الصيدلية'),
+      lookups.settings.pharmacy_address ? h('div', { class: 'p-contact' }, lookups.settings.pharmacy_address) : null,
+      lookups.settings.pharmacy_phone ? h('div', { class: 'p-contact num' }, lookups.settings.pharmacy_phone) : null,
       h('div', {}, doc.type_label),
       h('div', { class: 'num' }, doc.number)),
     h('div', { class: 'p-meta' },

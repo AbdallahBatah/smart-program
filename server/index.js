@@ -7,15 +7,18 @@ import { registerLookups } from './routes/lookups.js';
 import { registerItems } from './routes/items.js';
 import { registerDocuments } from './routes/documents.js';
 import { registerVouchers } from './routes/vouchers.js';
+import { registerAi } from './routes/ai.js';
 
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
-export function createApp(db = openDb()) {
+// aiOpts: لاستبدال fetch والمفتاح في الاختبارات.
+export function createApp(db = openDb(), aiOpts = {}) {
   const router = createRouter();
   registerLookups(router, db);
   registerItems(router, db);
   registerDocuments(router, db);
   registerVouchers(router, db);
+  registerAi(router, db, aiOpts);
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');

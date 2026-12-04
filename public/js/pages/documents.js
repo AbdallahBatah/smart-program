@@ -64,7 +64,6 @@ export async function openDocument(id, { saved = null } = {}) {
     if (!ok) return;
     try {
       await api.del(`/api/documents/${doc.id}`);
-      toast(`حُذف ${doc.type_label} ${doc.number}`);
       documentsChanged();
       const next = nav.prev_id || nav.next_id;
       if (next) go(next);

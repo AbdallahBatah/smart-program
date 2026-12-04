@@ -1,0 +1,111 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { openDb } from '../server/db.js';
+import { createApp } from '../server/index.js';
+
+// نموذج وهمي: يعيد الردود المجهزة بالترتيب ويسجل ما أُرسل إليه.
+function fakeModel(replies) {
+  const sent = [];
+  const fetchImpl = async (url, init) => {
+    sent.push(JSON.parse(init.body));
+    const reply = replies.shift();
+    return { ok: true, status: 200, json: async () => reply };
+  };
+  return { sent, fetchImpl };
+}
+const say = (text) => ({ stop_reason: 'end_turn', content: [{ type: 'text', text }] });
+
+async function start(replies = [], env = { ANTHROPIC_API_KEY: 'test-key' }) {
+  const db = openDb(':memory:');
+  const model = fakeModel(replies);
+  const { server } = createApp(db, { fetchImpl: model.fetchImpl, env });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (method, path, body) => {
+    const res = await fetch(base + path, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
+    return { status: res.status, body: await res.json() };
+  };
+  await call('POST', '/api/suppliers', { name: 'مستودع ادوية الشهرة' });
+  const mk = async (name, expiry) => {
+    const item = (await call('POST', '/api/items', { name, supplier_id: 1, tax_id: 2, cost_fils: 2000, sale_fils: 3000, strips_per_box: 1, pills_per_strip: 1 })).body;
+    await call('POST', '/api/purchases', { type: 'purchase', supplier_id: 1, ref_no: name, lines: [{ item_id: item.id, qty: '10', cost_fils: 2000, sale_fils: 3000, expiry }] });
+    return item;
+  };
+  const soon = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+  const a = await mk('WARFARIN 5MG', soon);
+  const b = await mk('ASPIRIN 100MG', '2099-01-01');
+  return { db, call, model, a, b, soon, close: () => new Promise((r) => server.close(r)) };
+}
+
+test('لوحة المؤشرات: مبيعات اليوم والربح وقريب الانتهاء بلا ذكاء اصطناعي', async () => {
+  const { call, db, a, soon, close } = await start([], {});
+  const lot = db.prepare('SELECT id FROM lots WHERE item_id = ?').get(a.id);
+  await call('POST', '/api/sales', { lines: [{ item_id: a.id, lot_id: lot.id, qty: '2' }] });
+  const d = (await call('GET', '/api/dashboard')).body;
+  assert.equal(d.ai_enabled, false);
+  assert.equal(d.today.invoices, 1);
+  assert.equal(d.today.total_fils, 6000);
+  assert.equal(d.today.profit_fils, 6000 - d.today.tax_fils - d.today.cost_fils);
+  assert.equal(d.near_expiry.length, 1);
+  assert.equal(d.near_expiry[0].expiry, soon);
+  assert.equal(d.near_expiry[0].boxes, 8);
+  assert.equal(d.top_items[0].name, 'WARFARIN 5MG');
+  await close();
+});
+
+test('بلا مفتاح: خصائص الذكاء تعيد رسالة واضحة', async () => {
+  const { call, a, b, close } = await start([], {});
+  const r = await call('POST', '/api/ai/interactions', { item_ids: [a.id, b.id] });
+  assert.equal(r.status, 503);
+  assert.match(r.body.error, /ANTHROPIC_API_KEY/);
+  await close();
+});
+
+test('فحص التعارض: يرسل أسماء المواد فقط ويعيد النتيجة', async () => {
+  const { call, model, a, b, close } = await start([
+    say('```json\n{"interactions":[{"a":"WARFARIN","b":"ASPIRIN","severity":"high","effect":"نزف","advice":"راجع الطبيب"}],"summary":"تعارض مهم"}\n```'),
+  ]);
+  const r = await call('POST', '/api/ai/interactions', { item_ids: [a.id, b.id] });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.interactions[0].severity, 'high');
+  assert.match(model.sent[0].messages[0].content, /WARFARIN 5MG/);
+  assert.equal((await call('POST', '/api/ai/interactions', { item_ids: [a.id] })).status, 400);
+  await close();
+});
+
+test('اسأل المساعد: النموذج يطلب أداة فيحصل على أرقام البرنامج', async () => {
+  const { call, model, close } = await start([
+    { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'near_expiry', input: { days: 60 } }] },
+    say('عندك مادة واحدة تنتهي قريباً.'),
+  ]);
+  const r = await call('POST', '/api/ai/ask', { question: 'شو المواد اللي قربت تنتهي؟' });
+  assert.equal(r.body.answer, 'عندك مادة واحدة تنتهي قريباً.');
+  const result = JSON.parse(model.sent[1].messages.at(-1).content[0].content);
+  assert.equal(result[0].name, 'WARFARIN 5MG');
+  assert.equal(result[0].cost_value_jod, 20);
+  await close();
+});
+
+test('الإرشاد حسب الحالة: يقترح من المتوفر في المخزون', async () => {
+  const { call, close } = await start([say('{"assessment":"ألم خفيف","ask":[],"advice":["راحة"],"red_flags":[],"ingredients":[{"name":"Aspirin","why":"مسكن"},{"name":"Ibuprofen","why":"مسكن"}]}')]);
+  const r = (await call('POST', '/api/ai/counsel', { question: 'صداع خفيف' })).body;
+  assert.equal(r.ingredients[0].available[0].name, 'ASPIRIN 100MG');
+  assert.equal(r.ingredients[1].available.length, 0);
+  await close();
+});
+
+test('قراءة فاتورة المورد: تطابق المورد والمواد مع المعرَّف', async () => {
+  const { call, model, a, close } = await start([
+    say('{"supplier":"مستودع ادوية الشهرة","ref_no":"7781","date":"2026-12-01","total":40,"lines":[{"name":"WARFARIN 5MG TAB","qty":20,"bonus":2,"cost":2,"discount_pct":0,"expiry":"2028-06-01"},{"name":"UNKNOWN CREAM","qty":1,"cost":5}]}'),
+  ]);
+  const r = await call('POST', '/api/ai/read-invoice', { media_type: 'image/jpeg', image_base64: 'AAAA' });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.supplier.id, 1);
+  assert.equal(r.body.ref_no, '7781');
+  assert.equal(r.body.lines[0].matches[0].id, a.id);
+  assert.equal(r.body.lines[0].bonus, 2);
+  assert.equal(r.body.lines[1].matches.length, 0);
+  assert.equal(model.sent[0].messages[0].content[0].type, 'image');
+  assert.equal((await call('POST', '/api/ai/read-invoice', { media_type: 'application/pdf', image_base64: 'AAAA' })).status, 400);
+  await close();
+});

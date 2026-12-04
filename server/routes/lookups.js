@@ -28,6 +28,9 @@ export function registerLookups(router, db) {
     suppliers: db.prepare('SELECT * FROM suppliers ORDER BY name').all(),
     settings: {
       pharmacy_name: getSetting(db, 'pharmacy_name', ''),
+      pharmacy_logo: getSetting(db, 'pharmacy_logo', ''),
+      pharmacy_phone: getSetting(db, 'pharmacy_phone', ''),
+      pharmacy_address: getSetting(db, 'pharmacy_address', ''),
       price_round_fils: Number(getSetting(db, 'price_round_fils', '10')),
     },
   }));
@@ -139,7 +142,17 @@ export function registerLookups(router, db) {
   });
 
   router.put('/api/settings', async ({ req }) => {
-    const body = await readJson(req);
+    const body = await readJson(req, 1_500_000);
+    // الشعار يُحفظ صورة مصغّرة (data URL) ويظهر في القائمة وعلى كل المطبوعات. نص فارغ يحذفه.
+    if (body.pharmacy_logo !== undefined) {
+      const logo = String(body.pharmacy_logo || '');
+      if (logo && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(logo)) throw bad('الشعار يجب أن يكون صورة PNG أو JPG', 'pharmacy_logo');
+      if (logo.length > 700_000) throw bad('صورة الشعار كبيرة. اختر صورة أصغر.', 'pharmacy_logo');
+      setSetting(db, 'pharmacy_logo', logo);
+    }
+    for (const key of ['pharmacy_phone', 'pharmacy_address']) {
+      if (body[key] !== undefined) setSetting(db, key, String(body[key] || '').trim().slice(0, 200));
+    }
     if (body.pharmacy_name !== undefined) {
       setSetting(db, 'pharmacy_name', cleanName(body.pharmacy_name, 'اسم الصيدلية'));
     }

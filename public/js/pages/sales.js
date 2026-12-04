@@ -1,6 +1,7 @@
 import { api } from '../api.js';
 import { h, money, formatDate, toast, setChildren, crudToolbar, confirmDialog } from '../ui.js';
 import { takeEdit } from '../edit-bus.js';
+import { checkInteractions } from '../ai-tools.js';
 import { toFils, fromFils } from '../pricing.js';
 import { calcSale, parseSaleQty } from '../docs-calc.js';
 import { itemPicker } from '../item-picker.js';
@@ -156,9 +157,8 @@ export async function salesPage(view) {
 
   function draw() {
     const t = tab();
-    crud.set('delete', t.editDoc
-      ? { disabled: false, title: `حذف الفاتورة المحفوظة ${t.editDoc.number}` }
-      : { disabled: true, title: 'الفاتورة لم تُحفظ بعد. استخدم «تراجع» لإلغائها، أو افتح فاتورة محفوظة لحذفها' });
+    crud.set('delete', { disabled: false, title: t.editDoc ? `حذف الفاتورة المحفوظة ${t.editDoc.number}`
+      : t.lines.length ? 'حذف الفاتورة الحالية والبدء من جديد' : lastSaved ? `حذف آخر فاتورة محفوظة ${lastSaved.doc.number}` : 'حذف الفاتورة الحالية' });
     editingNote.hidden = !t.editDoc;
     editingNote.textContent = t.editDoc ? `تعديل الفاتورة ${t.editDoc.number}: عند الحفظ تحتفظ برقمها.` : '';
     discType.value = t.discountType;
@@ -363,19 +363,28 @@ export async function salesPage(view) {
     toast(t.editDoc ? `أُلغي تعديل ${t.editDoc.number}.` : 'أُلغيت الفاتورة ولم يُحفظ شيء.', 'info');
   }
 
+  // حذف: الفاتورة غير المحفوظة تُمسح فوراً والشاشة جاهزة لفاتورة جديدة.
+  // المحفوظة (قيد التعديل أو آخر فاتورة حُفظت) تُحذف بعد تأكيد لأن حذفها يعيد كمياتها إلى المخزون.
   async function deleteEdited() {
-    const doc = tab().editDoc;
+    const t = tab();
+    if (!t.editDoc && t.lines.length) {
+      tabs.splice(activeTab, 1, newTab());
+      draw();
+      return;
+    }
+    const doc = t.editDoc || lastSaved?.doc;
+    if (!doc) return toast('الفاتورة فارغة. أضف المواد لبدء فاتورة جديدة.', 'info');
     const ok = await confirmDialog({
       title: `حذف الفاتورة ${doc.number}`, message: 'ستُعاد كمياتها إلى المخزون وتُلغى، ورقمها لا يُعاد استخدامه.', confirmLabel: 'حذف الفاتورة', danger: true,
     });
     if (!ok) return;
     try {
       await api.del(`/api/documents/${doc.id}`);
+      if (lastSaved?.doc.id === doc.id) lastSaved = null;
       tabs.splice(activeTab, 1, newTab());
       draw();
       loadToday();
       documentsChanged();
-      toast(`حُذفت الفاتورة ${doc.number}`);
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -384,7 +393,7 @@ export async function salesPage(view) {
   const crud = crudToolbar({
     new: { title: 'فاتورة جديدة لزبون آخر', key: 'Alt+N', run: () => openTab() },
     edit: { title: 'فتح آخر فاتورة محفوظة: تنقّل بالأسهم ثم اضغط «تعديل»', run: () => openLastSale() },
-    delete: { disabled: true, run: () => deleteEdited() },
+    delete: { run: () => deleteEdited() },
     save: { title: 'حفظ الفاتورة نقداً. لطريقة دفع أخرى استخدم أزرار الدفع', key: 'F9', run: () => pay('cash') },
     cancel: { title: 'إلغاء الفاتورة الحالية أو إلغاء التعديل', run: () => cancelCurrent() },
   });
@@ -423,6 +432,7 @@ export async function salesPage(view) {
     if (document.querySelector('dialog[open]')) return;
     if (document.getElementById('drawer-root').childElementCount) return;
     if (e.key === 'F2') { e.preventDefault(); picker.focus(); }
+    else if (e.key === 'F6') { e.preventDefault(); checkInteractions(tab().lines.map((l) => l.item.id)); }
     else if (e.key === 'F7') { e.preventDefault(); openPriceCheck(); }
     else if (e.key === 'F8') { e.preventDefault(); if (lastSaved) printDocument(lastSaved.doc, 'thermal'); else toast('لا فاتورة محفوظة في هذه الجلسة لطباعتها.', 'info'); }
     else if (e.key === 'F9') { e.preventDefault(); pay('cash'); }
@@ -433,6 +443,7 @@ export async function salesPage(view) {
 
   view.append(
     h('div', { class: 'page-head' }, h('h1', {}, 'البيع'), h('div', { class: 'spacer' }), todayBox,
+      h('button', { class: 'btn small', title: 'يفحص المساعد الذكي تعارض الأدوية بين مواد هذه الفاتورة', onclick: () => checkInteractions(tab().lines.map((l) => l.item.id)) }, 'فحص التعارض', h('kbd', {}, 'F6')),
       h('button', { class: 'btn small', title: 'عرض السعر والرصيد والبدائل بلا إنشاء فاتورة', onclick: openPriceCheck }, 'فحص سعر', h('kbd', {}, 'F7')),
       h('button', { class: 'btn small', title: 'عرض آخر فاتورة بيع والتنقل بين الفواتير بالأسهم', onclick: openLastSale }, 'آخر فاتورة')),
     h('div', { class: 'crud-bar' }, crud.el, editingNote),
