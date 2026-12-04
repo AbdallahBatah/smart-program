@@ -1,14 +1,37 @@
-modules = ["nodejs-20", "web"]
-# عند كل تشغيل يطابق البرنامج آخر نسخة على GitHub ثم يبدأ. قاعدة البيانات (data/) والمفاتيح (Secrets) خارج Git فلا تتأثر.
-# تنبيه: أي تعديل على الكود داخل Replit يُستبدل بنسخة GitHub عند التشغيل.
-run = ["sh", "-c", "(git fetch origin main && git reset --hard origin/main) || echo 'تعذر سحب التحديث، يعمل البرنامج بالنسخة الحالية'; npm start"]
+modules = ["web", "nodejs-22"]
+# يشغّل النسخة المحلية دون استبدال تعديلات مساحة العمل بنسخة GitHub.
+run = ["sh", "-c", "PORT=5000 REQUIRE_SETUP=1 npm start"]
 
 [deployment]
 run = ["sh", "-c", "npm start"]
 
 [[ports]]
-localPort = 3000
+localPort = 5000
 externalPort = 80
 
 [nix]
 channel = "stable-25_05"
+
+[workflows]
+runButton = "Project"
+
+[[workflows.workflow]]
+name = "Project"
+mode = "parallel"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "Start application"
+
+[[workflows.workflow]]
+name = "Start application"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "PORT=5000 REQUIRE_SETUP=1 npm start"
+waitForPort = 5000
+
+[workflows.workflow.metadata]
+outputType = "webview"

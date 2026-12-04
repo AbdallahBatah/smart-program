@@ -1,0 +1,1 @@
+- [Imported project setup](imported-project-setup.md) — preserve local edits on Run; keep test-only setup overrides out of the live workflow.
