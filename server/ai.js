@@ -1,39 +1,68 @@
-// الاتصال بنموذج Claude عبر واجهة Anthropic. بلا مكتبات: fetch المدمج في Node.
-// المفتاح يُقرأ من متغير البيئة ANTHROPIC_API_KEY (في Replit: Secrets) ولا يُخزَّن في قاعدة البيانات.
+// الاتصال بواجهة Gemini الرسمية عبر fetch المدمج في Node؛ لا يُحفظ المفتاح في قاعدة البيانات.
 import { HttpError } from './http.js';
 
-const API_URL = 'https://api.anthropic.com/v1/messages';
+const API_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
 export function aiConfig(env = process.env) {
-  return { key: env.ANTHROPIC_API_KEY || '', model: env.AI_MODEL || 'claude-sonnet-5-5' };
+  return { key: env.GEMINI_API_KEY || '', model: env.GEMINI_MODEL || 'gemini-4-neon' };
 }
 
 export const aiEnabled = (env = process.env) => !!aiConfig(env).key;
 
-// نداء واحد للنموذج. fetchImpl يُستبدل في الاختبارات.
-export async function callClaude({ system, messages, tools, maxTokens = 2000 }, { fetchImpl = fetch, env = process.env } = {}) {
+function geminiParts(content) {
+  if (typeof content === 'string') return [{ text: content }];
+  if (!Array.isArray(content)) return [];
+  return content.map((part) => {
+    if (part.text !== undefined && part.type !== 'tool_result') return { text: part.text };
+    if (part.type === 'image' && part.source?.type === 'base64') {
+      return { inlineData: { mimeType: part.source.media_type, data: part.source.data } };
+    }
+    if (part.functionCall) return part;
+    if (part.type === 'function_response') {
+      return { functionResponse: { name: part.name, response: part.response } };
+    }
+    if (part.type === 'tool_result') {
+      let response;
+      try { response = JSON.parse(part.content); } catch { response = { result: part.content }; }
+      return { functionResponse: { name: part.name, response } };
+    }
+    return part;
+  });
+}
+
+// نداء واحد إلى Gemini. fetchImpl يُستبدل في الاختبارات.
+export async function callGemini({ system, messages, tools, maxTokens = 2000 }, { fetchImpl = fetch, env = process.env } = {}) {
   const { key, model } = aiConfig(env);
-  if (!key) throw new HttpError(503, 'المساعد الذكي غير مفعّل. أضف مفتاح ANTHROPIC_API_KEY في إعدادات التشغيل (Secrets) ثم أعد تشغيل البرنامج.');
+  if (!key) throw new HttpError(503, 'المساعد الذكي غير مفعّل. أضف GEMINI_API_KEY في إعدادات Secrets ثم أعد تشغيل البرنامج.');
   let res;
   try {
-    res = await fetchImpl(API_URL, {
+    res = await fetchImpl(`${API_URL}/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model, max_tokens: maxTokens, system, messages, ...(tools ? { tools } : {}) }),
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: messages.map((message) => ({
+          role: message.role === 'assistant' ? 'model' : 'user',
+          parts: geminiParts(message.content),
+        })),
+        generationConfig: { maxOutputTokens: maxTokens },
+        ...(tools?.length ? { tools: [{ functionDeclarations: tools.map(({ name, description, input_schema }) => ({ name, description, parameters: input_schema })) }] } : {}),
+      }),
     });
   } catch {
     throw new HttpError(502, 'تعذر الاتصال بخدمة الذكاء الاصطناعي. تحقق من الإنترنت ثم حاول مرة أخرى.');
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    if (res.status === 401) throw new HttpError(502, 'مفتاح الذكاء الاصطناعي غير صحيح. راجع ANTHROPIC_API_KEY.');
+    if (res.status === 401 || res.status === 403) throw new HttpError(502, 'مفتاح Gemini غير صحيح أو لا يملك صلاحية استخدام النموذج. راجع GEMINI_API_KEY.');
     if (res.status === 429) throw new HttpError(502, 'خدمة الذكاء الاصطناعي مشغولة الآن. حاول بعد قليل.');
-    throw new HttpError(502, `خدمة الذكاء الاصطناعي أعادت خطأ: ${data?.error?.message || res.status}`);
+    throw new HttpError(502, `خدمة Gemini أعادت خطأ: ${data?.error?.message || res.status}`);
   }
   return data;
 }
 
-export const textOf = (data) => (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+export const textOf = (data) => (data.candidates?.[0]?.content?.parts || [])
+  .filter((part) => typeof part.text === 'string').map((part) => part.text).join('\n').trim();
 
 // يستخرج كائن JSON من ردّ النموذج حتى لو أحاطه بنص أو بعلامات كود.
 export function jsonOf(data) {
@@ -52,20 +81,24 @@ export function jsonOf(data) {
 export async function runWithTools({ system, messages, tools, run, maxSteps = 6, maxTokens = 2500 }, opts) {
   const convo = [...messages];
   for (let step = 0; step < maxSteps; step++) {
-    const data = await callClaude({ system, messages: convo, tools, maxTokens }, opts);
-    const calls = (data.content || []).filter((b) => b.type === 'tool_use');
-    if (data.stop_reason !== 'tool_use' || !calls.length) return textOf(data);
-    convo.push({ role: 'assistant', content: data.content });
+    const data = await callGemini({ system, messages: convo, tools, maxTokens }, opts);
+    const parts = data.candidates?.[0]?.content?.parts || [];
+    const calls = parts.filter((part) => part.functionCall).map((part) => part.functionCall);
+    if (!calls.length) return textOf(data);
+    // نعيد أجزاء Gemini كما هي، بما فيها بيانات التوقيع المطلوبة لبعض النماذج.
+    convo.push({ role: 'assistant', content: parts });
     convo.push({
       role: 'user',
-      content: calls.map((c) => {
+      content: calls.map((call) => {
         let out;
         try {
-          out = run(c.name, c.input || {});
+          out = run(call.name, call.args || {});
         } catch (err) {
           out = { error: String(err.message || err) };
         }
-        return { type: 'tool_result', tool_use_id: c.id, content: JSON.stringify(out).slice(0, 20000) };
+        const serialized = JSON.stringify(out);
+        const response = serialized.length <= 20000 ? out : { truncated: true, result: serialized.slice(0, 20000) };
+        return { type: 'function_response', name: call.name, response };
       }),
     });
   }

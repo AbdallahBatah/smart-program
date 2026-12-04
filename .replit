@@ -4,6 +4,8 @@ run = ["sh", "-c", "PORT=5000 REQUIRE_SETUP=1 npm start"]
 
 [deployment]
 run = ["sh", "-c", "npm start"]
+deploymentTarget = "gce"
+ignorePorts = false
 
 [[ports]]
 localPort = 5000

@@ -7,15 +7,15 @@ import { createApp } from '../server/index.js';
 function fakeModel(replies) {
   const sent = [];
   const fetchImpl = async (url, init) => {
-    sent.push(JSON.parse(init.body));
+    sent.push({ url, headers: init.headers, body: JSON.parse(init.body) });
     const reply = replies.shift();
     return { ok: true, status: 200, json: async () => reply };
   };
   return { sent, fetchImpl };
 }
-const say = (text) => ({ stop_reason: 'end_turn', content: [{ type: 'text', text }] });
+const say = (text) => ({ candidates: [{ content: { role: 'model', parts: [{ text }] }, finishReason: 'STOP' }] });
 
-async function start(replies = [], env = { ANTHROPIC_API_KEY: 'test-key' }) {
+async function start(replies = [], env = { GEMINI_API_KEY: 'test-key' }) {
   const db = openDb(':memory:');
   const model = fakeModel(replies);
   const { server } = createApp(db, { fetchImpl: model.fetchImpl, env });
@@ -57,7 +57,7 @@ test('بلا مفتاح: خصائص الذكاء تعيد رسالة واضحة'
   const { call, a, b, close } = await start([], {});
   const r = await call('POST', '/api/ai/interactions', { item_ids: [a.id, b.id] });
   assert.equal(r.status, 503);
-  assert.match(r.body.error, /ANTHROPIC_API_KEY/);
+  assert.match(r.body.error, /GEMINI_API_KEY/);
   await close();
 });
 
@@ -68,21 +68,25 @@ test('فحص التعارض: يرسل أسماء المواد فقط ويعيد 
   const r = await call('POST', '/api/ai/interactions', { item_ids: [a.id, b.id] });
   assert.equal(r.status, 200);
   assert.equal(r.body.interactions[0].severity, 'high');
-  assert.match(model.sent[0].messages[0].content, /WARFARIN 5MG/);
+  assert.match(model.sent[0].body.contents[0].parts[0].text, /WARFARIN 5MG/);
+  assert.match(model.sent[0].url, /gemini-4-neon:generateContent$/);
+  assert.equal(model.sent[0].headers['x-goog-api-key'], 'test-key');
   assert.equal((await call('POST', '/api/ai/interactions', { item_ids: [a.id] })).status, 400);
   await close();
 });
 
 test('اسأل المساعد: النموذج يطلب أداة فيحصل على أرقام البرنامج', async () => {
   const { call, model, close } = await start([
-    { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'near_expiry', input: { days: 60 } }] },
+    { candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'near_expiry', args: { days: 60 } }, thoughtSignature: 'test-signature' }] }, finishReason: 'STOP' }] },
     say('عندك مادة واحدة تنتهي قريباً.'),
   ]);
   const r = await call('POST', '/api/ai/ask', { question: 'شو المواد اللي قربت تنتهي؟' });
   assert.equal(r.body.answer, 'عندك مادة واحدة تنتهي قريباً.');
-  const result = JSON.parse(model.sent[1].messages.at(-1).content[0].content);
+  assert.ok(model.sent[0].body.tools[0].functionDeclarations.length > 0);
+  const result = model.sent[1].body.contents.at(-1).parts[0].functionResponse.response;
   assert.equal(result[0].name, 'WARFARIN 5MG');
   assert.equal(result[0].cost_value_jod, 20);
+  assert.equal(model.sent[1].body.contents.at(-2).parts[0].thoughtSignature, 'test-signature');
   await close();
 });
 
@@ -105,7 +109,7 @@ test('قراءة فاتورة المورد: تطابق المورد والموا
   assert.equal(r.body.lines[0].matches[0].id, a.id);
   assert.equal(r.body.lines[0].bonus, 2);
   assert.equal(r.body.lines[1].matches.length, 0);
-  assert.equal(model.sent[0].messages[0].content[0].type, 'image');
+  assert.deepEqual(model.sent[0].body.contents[0].parts[0].inlineData, { mimeType: 'image/jpeg', data: 'AAAA' });
   assert.equal((await call('POST', '/api/ai/read-invoice', { media_type: 'application/pdf', image_base64: 'AAAA' })).status, 400);
   await close();
 });

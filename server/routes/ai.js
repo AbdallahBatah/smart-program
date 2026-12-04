@@ -4,7 +4,7 @@
 // لا يُرسل إلى النموذج اسم مريض ولا بيانات شخصية: أسماء المواد والأرقام فقط.
 import { bad, readJson } from '../http.js';
 import { DOC_TAX } from './reports.js';
-import { aiConfig, aiEnabled, callClaude, jsonOf, runWithTools } from '../ai.js';
+import { aiConfig, aiEnabled, callGemini, jsonOf, runWithTools } from '../ai.js';
 
 const iso = (d) => d.toISOString().slice(0, 10);
 const daysFromNow = (n) => iso(new Date(Date.now() + n * 86400000));
@@ -104,7 +104,7 @@ export function registerAi(router, db, opts = {}) {
     const body = await readJson(req);
     const items = itemsForAi(body.item_ids);
     if (items.length < 2) throw bad('اختر مادتين على الأقل لفحص التعارض.');
-    const data = await callClaude({
+    const data = await callGemini({
       system: `${SAFETY}\nمهمتك فحص التعارضات الدوائية (drug interactions) بين المواد المعطاة. تجاهل المواد غير الدوائية (مستحضرات تجميل، مستلزمات). أعد JSON فقط بهذا الشكل:
 {"interactions":[{"a":"اسم المادة الأولى","b":"اسم المادة الثانية","severity":"high|medium|low","effect":"ما الذي يحدث","advice":"ماذا يفعل الصيدلاني"}],"duplicates":["تكرار علاجي إن وجد"],"summary":"جملة واحدة"}
 إن لم يوجد تعارض مهم فأعد interactions فارغة واذكر ذلك في summary.`,
@@ -119,7 +119,7 @@ export function registerAi(router, db, opts = {}) {
     const body = await readJson(req);
     const [item] = itemsForAi([body.item_id]);
     if (!item) throw bad('المادة غير موجودة');
-    const data = await callClaude({
+    const data = await callGemini({
       system: `${SAFETY}\nأعطِ بطاقة معلومات مختصرة عن المادة للصيدلاني عند الصرف. أعد JSON فقط:
 {"kind":"دواء|مستحضر عناية|مكمل|مستلزم","uses":["الاستعمالات"],"dose":"الجرعة المعتادة للبالغين وللأطفال إن انطبق","counselling":["نقاط يقولها الصيدلاني للمريض"],"warnings":["تحذيرات وموانع مهمة"],"side_effects":["أشهر الآثار الجانبية"],"pregnancy":"الحمل والرضاعة","storage":"التخزين","confidence":"high|medium|low"}
 إن لم تعرف المنتج التجاري فاعتمد على المادة الفعالة، وإن لم تعرف أياً منهما فاجعل confidence منخفضة واذكر ذلك في uses.`,
@@ -133,7 +133,7 @@ export function registerAi(router, db, opts = {}) {
     const body = await readJson(req);
     const question = String(body.question || '').trim().slice(0, 1500);
     if (!question) throw bad('اكتب الحالة أو السؤال.', 'question');
-    const data = await callClaude({
+    const data = await callGemini({
       system: `${SAFETY}\nالصيدلاني يصف حالة زبون (مثل مشكلة في البشرة أو عرض بسيط) ويريد إرشاداً. أعد JSON فقط:
 {"assessment":"تقدير مختصر للحالة","ask":["أسئلة يسألها الصيدلاني للزبون"],"advice":["نصائح وإرشادات"],"red_flags":["علامات تستدعي التحويل إلى الطبيب"],"ingredients":[{"name":"المادة الفعالة أو نوع المنتج بالإنجليزية كما يظهر في أسماء المنتجات","why":"سبب الاقتراح"}]}
 اقترح 3 إلى 6 مواد فعالة أو أنواع منتجات تُصرف بلا وصفة. لا تقترح أدوية تحتاج وصفة إلا مع ذكر ذلك.`,
@@ -201,7 +201,7 @@ export function registerAi(router, db, opts = {}) {
     const media = String(body.media_type || '');
     const image = String(body.image_base64 || '');
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(media) || !image) throw bad('أرفق صورة الفاتورة بصيغة JPG أو PNG.');
-    const data = await callClaude({
+    const data = await callGemini({
       maxTokens: 4000,
       system: `أنت تقرأ صورة فاتورة مورد أدوية في الأردن لإدخالها في برنامج صيدلية. انقل ما هو مكتوب فقط ولا تخمّن: الحقل غير الواضح اتركه null. أعد JSON فقط:
 {"supplier":"اسم المورد","ref_no":"رقم الفاتورة","date":"YYYY-MM-DD","total":0,"lines":[{"name":"اسم المادة كما كُتب","barcode":null,"qty":0,"bonus":0,"cost":0,"discount_pct":0,"tax_pct":null,"expiry":"YYYY-MM-DD","sale":null}],"notes":"أي ملاحظة عن وضوح الصورة"}

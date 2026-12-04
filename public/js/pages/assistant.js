@@ -116,7 +116,7 @@ export async function assistantPage(view) {
           h('div', { class: 'chat-box' }, caseInput, caseBtn), caseOut)),
       d.ai_enabled ? null : h('p', { class: 'ai-note' }, window.__DEMO__
         ? 'المؤشرات أعلاه تعمل هنا. خصائص الذكاء الاصطناعي (الأسئلة، الإرشاد، التعارض، قراءة الفاتورة) تعمل في البرنامج الفعلي بعد إضافة المفتاح.'
-        : 'لتفعيل الذكاء الاصطناعي أضف المفتاح ANTHROPIC_API_KEY في Secrets ثم أعد تشغيل البرنامج. المؤشرات أعلاه تعمل بدونه.'));
+        : 'لتفعيل الذكاء الاصطناعي أضف المفتاح GEMINI_API_KEY في Secrets ثم أعد تشغيل البرنامج. المؤشرات أعلاه تعمل بدونه.'));
   }
   await load();
 }
