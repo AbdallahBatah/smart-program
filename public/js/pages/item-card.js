@@ -1,5 +1,5 @@
 import { api, lookups, refreshLookups } from '../api.js';
-import { h, money, formatDate, toast, confirmDialog, promptDialog, debounce } from '../ui.js';
+import { h, money, formatDate, toast, confirmDialog, promptDialog, debounce, setChildren } from '../ui.js';
 import { toFils, fromFils, suggestSalePrice, suggestRetailPrices, marginPct } from '../pricing.js';
 
 const root = () => document.getElementById('drawer-root');
@@ -9,7 +9,7 @@ let activeDestroy = null;
 function combo({ list, value, placeholder, addTitle, addLabel, addPath }) {
   const id = `dl-${Math.random().toString(36).slice(2)}`;
   const datalist = h('datalist', { id });
-  const fill = () => datalist.replaceChildren(...list().map((o) => h('option', { value: o.name })));
+  const fill = () => setChildren(datalist, ...list().map((o) => h('option', { value: o.name })));
   fill();
   const current = list().find((o) => o.id === value);
   const input = h('input', { type: 'text', list: id, placeholder, value: current ? current.name : '', autocomplete: 'off' });
@@ -126,7 +126,7 @@ export async function openItemCard(itemId, { onSaved } = {}) {
     const profit = Math.round(net - c);
     const pct = marginPct(c, s, t.rate_pct);
     const step = (label, value, cls = '') => h('div', { class: `step ${cls}` }, h('small', {}, label), h('b', { class: 'num' }, value));
-    build.replaceChildren(
+    setChildren(build, 
       step('التكلفة', money(c)), h('div', { class: 'op' }, '+'),
       step(`الضريبة ${t.rate_pct}%`, s ? money(taxAmount) : '—'), h('div', { class: 'op' }, '+'),
       step(pct === null ? 'الربح' : `الربح ${pct.toFixed(1)}%`, c && s ? money(profit) : '—'), h('div', { class: 'op' }, '='),
@@ -180,7 +180,7 @@ export async function openItemCard(itemId, { onSaved } = {}) {
   const chips = h('div', { class: 'chips' });
   const barcodeInput = h('input', { type: 'text', class: 'ltr num', placeholder: 'امسح الباركود أو اكتبه ثم Enter', autocomplete: 'off' });
   function renderChips() {
-    chips.replaceChildren(...barcodes.map((b) =>
+    setChildren(chips, ...barcodes.map((b) =>
       h('span', { class: 'chip' }, h('span', { class: 'num' }, b),
         h('button', { type: 'button', 'aria-label': `حذف الباركود ${b}`, onclick: () => { barcodes = barcodes.filter((x) => x !== b); renderChips(); markDirty(); } }, '×'))));
   }
@@ -203,7 +203,7 @@ export async function openItemCard(itemId, { onSaved } = {}) {
   const altResults = h('div', { class: 'chips' });
   function renderAlternatives(list) {
     if (!list.length) {
-      altBody.replaceChildren(h('tr', {}, h('td', { colSpan: 5, class: 'muted' }, 'لا بدائل بعد. حدّد الاسم العلمي لتظهر البدائل تلقائياً، أو أضف بديلاً يدوياً.')));
+      setChildren(altBody, h('tr', {}, h('td', { colSpan: 5, class: 'muted' }, 'لا بدائل بعد. حدّد الاسم العلمي لتظهر البدائل تلقائياً، أو أضف بديلاً يدوياً.')));
       return;
     }
     const setKind = async (altId, kind) => {
@@ -213,7 +213,7 @@ export async function openItemCard(itemId, { onSaved } = {}) {
         toast(err.message, 'error');
       }
     };
-    altBody.replaceChildren(...list.map((a) =>
+    setChildren(altBody, ...list.map((a) =>
       h('tr', { class: a.excluded ? 'excluded' : '' },
         h('td', { class: 'ltr' }, a.name),
         h('td', { class: 'end num' }, money(a.sale_fils)),
@@ -231,7 +231,7 @@ export async function openItemCard(itemId, { onSaved } = {}) {
     if (q.length < 2) return altResults.replaceChildren();
     try {
       const { rows } = await api.get(`/api/items?limit=8&q=${encodeURIComponent(q)}`);
-      altResults.replaceChildren(...rows.filter((r) => r.id !== item.id).map((r) =>
+      setChildren(altResults, ...rows.filter((r) => r.id !== item.id).map((r) =>
         h('button', {
           class: 'btn small ltr', type: 'button',
           onclick: async () => {
@@ -449,7 +449,7 @@ export async function openItemCard(itemId, { onSaved } = {}) {
   activeDestroy = destroy;
 
   document.addEventListener('keydown', onKey);
-  root().replaceChildren(scrim, drawer);
+  setChildren(root(), scrim, drawer);
   syncRetail();
   renderPrice();
   dirty = false;

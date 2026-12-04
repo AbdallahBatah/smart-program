@@ -1,5 +1,5 @@
 import { api, lookups } from '../api.js';
-import { h, money, formatDate, toast, debounce } from '../ui.js';
+import { h, money, formatDate, toast, debounce, setChildren } from '../ui.js';
 import { openItemCard, closeItemCard } from './item-card.js';
 
 const PAGE = 50;
@@ -54,7 +54,7 @@ export async function itemsPage(view) {
   }
 
   function renderRows(rows) {
-    tbody.replaceChildren(...rows.map((r) => {
+    setChildren(tbody, ...rows.map((r) => {
       const open = () => openItemCard(r.id, { onSaved: reload });
       return h('tr', {
         class: r.is_active ? '' : 'inactive', tabIndex: 0, onclick: open,
@@ -75,7 +75,7 @@ export async function itemsPage(view) {
   }
 
   function renderEmpty(hasFilters) {
-    tableWrap.replaceChildren(
+    setChildren(tableWrap, 
       hasFilters
         ? h('div', { class: 'empty' },
             h('h2', {}, 'لا مواد مطابقة'),
@@ -97,7 +97,7 @@ export async function itemsPage(view) {
         onclick: () => { Object.assign(state, filter, { offset: 0 }); load(); },
       }, h('span', {}, label), h('b', { class: 'num' }, value));
     };
-    counters.replaceChildren(
+    setChildren(counters, 
       make('المواد الفعّالة', active, '', { status: 'active', stock: '' }),
       make('عند حد الطلب', summary.at_reorder || 0, 'warn', { status: 'active', stock: 'low' }),
       make('بدون رصيد', summary.out_of_stock || 0, 'bad', { status: 'active', stock: 'out' }),
@@ -107,7 +107,7 @@ export async function itemsPage(view) {
   function renderPager(total) {
     const from = total ? state.offset + 1 : 0;
     const to = Math.min(total, state.offset + PAGE);
-    pager.replaceChildren(
+    setChildren(pager, 
       h('span', {}, total ? h('span', {}, 'عرض ', h('span', { class: 'num' }, `${from}–${to}`), ' من ', h('span', { class: 'num' }, total)) : ''),
       h('div', { class: 'spacer' }),
       h('button', { class: 'btn small', disabled: state.offset === 0, onclick: () => { state.offset = Math.max(0, state.offset - PAGE); load(); } }, 'السابق'),
@@ -129,7 +129,7 @@ export async function itemsPage(view) {
         renderEmpty(hasFilters);
       } else {
         renderRows(list.rows);
-        tableWrap.replaceChildren(table);
+        setChildren(tableWrap, table);
       }
       renderPager(list.total);
     } catch (err) {

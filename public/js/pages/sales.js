@@ -1,0 +1,338 @@
+import { api } from '../api.js';
+import { h, money, formatDate, toast, setChildren } from '../ui.js';
+import { toFils, fromFils } from '../pricing.js';
+import { calcSale, parseSaleQty } from '../docs-calc.js';
+import { itemPicker } from '../item-picker.js';
+import { PAY_LABEL } from './documents.js';
+
+const todayIso = () => new Date().toISOString().slice(0, 10);
+const UNIT_LABEL = { strip: 'شريط', pill: 'حبة' };
+
+// الفواتير المفتوحة تبقى في الذاكرة عند التنقل بين الصفحات.
+const tabs = [newTab()];
+let activeTab = 0;
+let tabCounter = 1;
+
+function newTab() {
+  return { lines: [], discountType: 'pct', discountValue: '', party: '', received: '' };
+}
+
+// وحدات التجزئة المتاحة للمادة.
+function retailUnits(item) {
+  const units = [];
+  if (item.strips_per_box > 1 && item.strip_fils) units.push('strip');
+  if (item.pills_per_strip > 1 && item.pill_fils) units.push('pill');
+  return units;
+}
+
+function activeOffer(item) {
+  const now = todayIso();
+  return item.offer_fils && item.offer_from <= now && item.offer_to >= now ? item.offer_fils : null;
+}
+
+export async function salesPage(view) {
+  const tabBar = h('div', { class: 'pos-tabs', role: 'tablist' });
+  const tbody = h('tbody');
+  const tableWrap = h('div', { class: 'table-wrap' });
+  const totalAmount = h('div', { class: 'amount num' }, '0.000');
+  const totalSub = h('div', { class: 'sub' });
+  const discType = h('select', { 'aria-label': 'نوع الخصم' },
+    h('option', { value: 'pct' }, 'خصم %'), h('option', { value: 'amount' }, 'خصم مبلغ'), h('option', { value: 'final' }, 'السعر النهائي'));
+  const discValue = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr', placeholder: '0', 'aria-label': 'قيمة الخصم' });
+  const party = h('input', { type: 'text', placeholder: 'اسم الحساب (للذمم والتأمين)' });
+  const received = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr', placeholder: 'المبلغ المستلم' });
+  const change = h('b', { class: 'num' }, '—');
+  const todayBox = h('div', { class: 'today' });
+  const picker = itemPicker({ placeholder: 'امسح الباركود أو اكتب اسم المادة ثم Enter', onPick: addItem });
+
+  const tab = () => tabs[activeTab];
+
+  function discount() {
+    const t = tab();
+    if (t.discountValue === '' || !Number.isFinite(Number(t.discountValue))) return null;
+    if (t.discountType === 'pct') return { type: 'pct', value: Number(t.discountValue) };
+    return { type: t.discountType, value: toFils(t.discountValue) };
+  }
+
+  function lineForCalc(l) {
+    const q = parseSaleQty(l.qty) || { boxes: 0, units: 0 };
+    return {
+      boxes: q.boxes, units: q.units, box_fils: activeOffer(l.item) ?? l.lot.sale_fils,
+      unit_fils: l.unit === 'strip' ? l.item.strip_fils : l.item.pill_fils,
+      discount_pct: Number(l.disc) || 0, tax_pct: l.item.tax_pct,
+    };
+  }
+  const calc = () => calcSale({ lines: tab().lines.map(lineForCalc), discount: discount() });
+
+  function refreshTotals() {
+    const t = tab();
+    const c = calc();
+    t.lines.forEach((l, i) => { if (l.totalCell) l.totalCell.textContent = money(c.lines[i].net_fils); });
+    totalAmount.textContent = money(c.total_fils);
+    setChildren(totalSub, 
+      h('span', {}, 'المجموع ', h('span', { class: 'num' }, money(c.gross_fils))),
+      c.line_discount_fils + c.invoice_discount_fils
+        ? h('span', {}, 'الخصم ', h('span', { class: 'num' }, `${money(c.line_discount_fils + c.invoice_discount_fils)}`))
+        : h('span', {}, 'منها ضريبة ', h('span', { class: 'num' }, money(c.tax_fils))));
+    const got = toFils(t.received);
+    change.textContent = got && got >= c.total_fils ? money(got - c.total_fils) : '—';
+    return c;
+  }
+
+  function drawTabs() {
+    setChildren(tabBar, 
+      ...tabs.map((t, i) => h('button', {
+        class: 'pos-tab', role: 'tab', 'aria-selected': String(i === activeTab),
+        onclick: () => { activeTab = i; draw(); },
+      }, t.name || (t.name = `فاتورة ${tabCounter++}`), t.lines.length ? ` (${t.lines.length})` : '')),
+      h('button', { class: 'btn small', title: 'فاتورة جديدة لزبون آخر', onclick: openTab }, '+ فاتورة', h('kbd', {}, 'Alt+N')),
+      tabs.length > 1 ? h('button', { class: 'btn small danger', onclick: closeTab }, 'إغلاق الفاتورة') : null);
+  }
+
+  function drawLines() {
+    const t = tab();
+    if (!t.lines.length) {
+      setChildren(tableWrap, h('div', { class: 'pos-empty' }, h('h2', { style: 'font-size:17px;color:var(--ink)' }, 'الفاتورة فارغة'),
+        h('p', {}, 'امسح باركود أول مادة. الكمية 0.002 تعني وحدتَي تجزئة، و1.002 علبة ووحدتين.')));
+      return;
+    }
+    setChildren(tbody, ...t.lines.map((l) => {
+      const qty = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr w-qty', value: l.qty, 'aria-label': 'الكمية', autocomplete: 'off' });
+      const disc = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr w-pct', value: l.disc, placeholder: '0', 'aria-label': 'خصم السطر %', disabled: !l.item.is_discountable });
+      const priceCell = h('td', { class: 'end num', style: 'padding-top:12px;white-space:nowrap' });
+      const unitBox = h('div', { class: 'unit-toggle' });
+      l.totalCell = h('td', { class: 'end num line-total' });
+      const units = retailUnits(l.item);
+
+      function drawUnit() {
+        const q = parseSaleQty(l.qty);
+        const fractional = q && q.units > 0;
+        qty.classList.toggle('invalid', !q || (fractional && !units.length));
+        if (fractional && units.length && !units.includes(l.unit)) l.unit = units[units.length - 1];
+        setChildren(unitBox, fractional && units.length > 1
+          ? h('div', { class: 'seg' }, ...units.map((u) => h('button', { type: 'button', 'aria-pressed': String(l.unit === u), onclick: () => { l.unit = u; drawUnit(); refreshTotals(); } }, UNIT_LABEL[u])))
+          : fractional && units.length ? h('span', { class: 'tag info' }, `${q.units} ${UNIT_LABEL[l.unit]}`)
+          : fractional ? h('span', { class: 'tag bad' }, 'لا تُباع بالتجزئة') : null);
+        const box = activeOffer(l.item) ?? l.lot.sale_fils;
+        setChildren(priceCell, money(box),
+          fractional && units.length ? h('div', { class: 'item-sub' }, `${UNIT_LABEL[l.unit]} ${money(l.unit === 'strip' ? l.item.strip_fils : l.item.pill_fils)}`) : null,
+          activeOffer(l.item) ? h('div', {}, h('span', { class: 'tag ok' }, 'عرض')) : null);
+      }
+      qty.addEventListener('input', () => { l.qty = qty.value; drawUnit(); refreshTotals(); });
+      qty.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); picker.focus(); } });
+      disc.addEventListener('input', () => { l.disc = disc.value; refreshTotals(); });
+      drawUnit();
+
+      return h('tr', {},
+        h('td', {},
+          h('div', { class: 'item-name ltr' }, l.item.name, l.item.is_controlled ? h('span', { class: 'tag warn', style: 'margin-inline-start:6px' }, 'مراقب') : null),
+          h('div', { class: 'item-sub' }, h('span', { class: 'num' }, `انتهاء ${formatDate(l.lot.expiry)}  |  الرصيد ${l.lot.qty_text}`),
+            l.item.scientific_name ? ` | ${l.item.scientific_name}` : '')),
+        h('td', {}, qty, unitBox), priceCell, h('td', {}, disc), l.totalCell,
+        h('td', {}, h('button', { class: 'x', type: 'button', 'aria-label': `حذف ${l.item.name}`, onclick: () => { t.lines = t.lines.filter((x) => x !== l); draw(); } }, '×')));
+    }));
+    setChildren(tableWrap, h('table', { class: 'lines' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'المادة'), h('th', {}, 'الكمية'), h('th', { class: 'end' }, 'السعر'), h('th', {}, 'خصم %'), h('th', { class: 'end' }, 'المجموع'), h('th', {}))),
+      tbody));
+  }
+
+  function draw() {
+    const t = tab();
+    discType.value = t.discountType;
+    discValue.value = t.discountValue;
+    party.value = t.party;
+    received.value = t.received;
+    drawTabs();
+    drawLines();
+    refreshTotals();
+    picker.focus();
+  }
+
+  function openTab() {
+    tabs.push(newTab());
+    activeTab = tabs.length - 1;
+    draw();
+  }
+  function closeTab() {
+    tabs.splice(activeTab, 1);
+    activeTab = Math.max(0, activeTab - 1);
+    draw();
+  }
+
+  // حوار اختيار: تشغيلة عند تعددها، أو بديل عند انعدام الرصيد.
+  function chooser({ title, message, options, emptyLabel }) {
+    return new Promise((resolve) => {
+      const dialog = h('dialog', { class: 'ask', style: 'width:min(560px,94vw)' },
+        h('h3', {}, title), message ? h('p', { class: 'muted' }, message) : null,
+        options.length
+          ? h('table', { class: 'mini' }, h('tbody', {}, ...options.map((o, i) => h('tr', {
+              tabIndex: 0, style: 'cursor:pointer', onclick: () => dialog.close(String(i)),
+              onkeydown: (e) => { if (e.key === 'Enter') dialog.close(String(i)); },
+            }, ...o.cells))))
+          : h('p', {}, emptyLabel),
+        h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => dialog.close('') }, 'إغلاق')));
+      dialog.addEventListener('close', () => {
+        dialog.remove();
+        resolve(dialog.returnValue === '' ? null : options[Number(dialog.returnValue)]?.value ?? null);
+      });
+      document.body.append(dialog);
+      dialog.showModal();
+      dialog.querySelector('tr[tabindex]')?.focus();
+    });
+  }
+
+  async function addItem(item) {
+    if (!item.is_active) return toast(`«${item.name}» مادة موقوفة`, 'error');
+    const now = todayIso();
+    const valid = item.lots.filter((l) => !l.expiry || l.expiry >= now);
+    if (!valid.length) {
+      const reason = item.lots.length ? 'كل رصيدها منتهي الصلاحية ولا يُباع.' : 'لا رصيد لهذه المادة.';
+      const alternatives = item.alternatives.filter((a) => !a.excluded && a.is_active && a.qty_base > 0);
+      const picked = await chooser({
+        title: item.name, message: `${reason} ${alternatives.length ? 'بدائل متوفرة:' : ''}`,
+        emptyLabel: item.scientific_id ? 'لا بدائل متوفرة بنفس الاسم العلمي.' : 'لم يُحدَّد اسم علمي لهذه المادة، فلا بدائل تلقائية.',
+        options: alternatives.map((a) => ({ value: a.id, cells: [h('td', { class: 'ltr' }, a.name), h('td', { class: 'end num' }, `رصيد ${a.stock_text}`), h('td', { class: 'end num' }, h('b', {}, money(a.sale_fils)))] })),
+      });
+      if (picked) {
+        try {
+          addItem(await api.get(`/api/items/${picked}`));
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      } else picker.focus();
+      return;
+    }
+    let lot = valid[0];
+    if (valid.length > 1) {
+      lot = await chooser({
+        title: item.name, message: 'للمادة أكثر من تشغيلة. الأولى أقربها انتهاءً.',
+        options: valid.map((l) => ({ value: l, cells: [h('td', { class: 'num' }, `انتهاء ${formatDate(l.expiry)}`), h('td', { class: 'end num' }, `رصيد ${l.qty_text}`), h('td', { class: 'end num' }, h('b', {}, money(l.sale_fils)))] })),
+      });
+      if (!lot) return picker.focus();
+    }
+    const t = tab();
+    const existing = t.lines.find((l) => l.item.id === item.id && l.lot.id === lot.id);
+    if (existing) {
+      const q = parseSaleQty(existing.qty) || { boxes: 0, units: 0 };
+      existing.qty = q.units ? (q.boxes + 1 + q.units / 1000).toFixed(3) : String(q.boxes + 1);
+    } else {
+      const units = retailUnits(item);
+      t.lines.push({ item, lot, qty: '1', unit: units[units.length - 1] || null, disc: '' });
+    }
+    if (item.is_controlled) toast(`تنبيه: «${item.name}» دواء مراقب`, 'error');
+    draw();
+  }
+
+  async function pay(method) {
+    const t = tab();
+    if (!t.lines.length) return toast('الفاتورة فارغة. أضف مادة أولاً.', 'error');
+    const c = refreshTotals();
+    let payments = [{ method, amount_fils: c.total_fils }];
+    if (method === 'split') {
+      const result = await splitDialog(c.total_fils);
+      if (!result) return;
+      payments = result;
+    }
+    try {
+      const doc = await api.post('/api/sales', {
+        party_name: t.party, discount: discount(), payments,
+        lines: t.lines.map((l) => ({ item_id: l.item.id, lot_id: l.lot.id, qty: l.qty, unit: l.unit, discount_pct: Number(l.disc) || 0 })),
+      });
+      const got = toFils(t.received);
+      toast(`حُفظت ${doc.number} بقيمة ${money(doc.total_fils)}${method === 'cash' && got > doc.total_fils ? ` | الباقي ${money(got - doc.total_fils)}` : ''}`);
+      tabs.splice(activeTab, 1);
+      if (!tabs.length) tabs.push(newTab());
+      activeTab = Math.min(activeTab, tabs.length - 1);
+      draw();
+      loadToday();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  function splitDialog(total) {
+    return new Promise((resolve) => {
+      const options = (selected) => ['cash', 'card', 'cliq', 'wallet', 'credit'].map((m) => h('option', { value: m, selected: m === selected }, PAY_LABEL[m]));
+      const m1 = h('select', {}, ...options('cash'));
+      const m2 = h('select', {}, ...options('card'));
+      const a1 = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr', placeholder: '0.000' });
+      const rest = h('b', { class: 'num' }, money(total));
+      const error = h('div', { class: 'err' });
+      a1.addEventListener('input', () => { rest.textContent = money(Math.max(0, total - (toFils(a1.value) || 0))); });
+      const form = h('form', {
+        onsubmit: (e) => {
+          e.preventDefault();
+          const first = toFils(a1.value) || 0;
+          if (first <= 0 || first >= total) { error.textContent = `اكتب مبلغاً أكبر من صفر وأقل من ${money(total)}`; return a1.focus(); }
+          if (m1.value === m2.value) { error.textContent = 'اختر طريقتين مختلفتين'; return; }
+          dialog.close();
+          resolve([{ method: m1.value, amount_fils: first }, { method: m2.value, amount_fils: total - first }]);
+        },
+      },
+        h('h3', {}, 'تقسيم الدفع'),
+        h('p', { class: 'muted' }, 'قيمة الفاتورة ', h('b', { class: 'num' }, money(total))),
+        h('div', { class: 'fields' },
+          h('div', { class: 'field w6' }, h('label', {}, 'الطريقة الأولى'), m1), h('div', { class: 'field w6' }, h('label', {}, 'المبلغ'), a1),
+          h('div', { class: 'field w6' }, h('label', {}, 'الطريقة الثانية'), m2), h('div', { class: 'field w6' }, h('div', { class: 'label' }, 'الباقي عليها'), rest)),
+        error,
+        h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'submit' }, 'حفظ الفاتورة'),
+          h('button', { class: 'btn', type: 'button', onclick: () => { dialog.close(); resolve(null); } }, 'تراجع')));
+      const dialog = h('dialog', { class: 'ask' }, form);
+      dialog.addEventListener('close', () => dialog.remove());
+      dialog.addEventListener('cancel', () => resolve(null));
+      document.body.append(dialog);
+      dialog.showModal();
+      a1.focus();
+    });
+  }
+
+  async function loadToday() {
+    try {
+      const t = await api.get('/api/sales/today');
+      const by = Object.fromEntries(t.methods.map((m) => [m.method, m.amount_fils]));
+      setChildren(todayBox, 
+        h('span', {}, 'مبيعات اليوم ', h('b', { class: 'num' }, money(t.total_fils))),
+        h('span', {}, 'الفواتير ', h('b', { class: 'num' }, t.count)),
+        ...Object.keys(by).map((m) => h('span', {}, `${PAY_LABEL[m]} `, h('b', { class: 'num' }, money(by[m])))));
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  discType.addEventListener('change', () => { tab().discountType = discType.value; refreshTotals(); });
+  discValue.addEventListener('input', () => { tab().discountValue = discValue.value; refreshTotals(); });
+  party.addEventListener('input', () => { tab().party = party.value; });
+  received.addEventListener('input', () => { tab().received = received.value; refreshTotals(); });
+
+  function onKey(e) {
+    if (document.querySelector('dialog[open]')) return;
+    if (e.key === 'F2') { e.preventDefault(); picker.focus(); }
+    else if (e.key === 'F9') { e.preventDefault(); pay('cash'); }
+    else if (e.key === 'F10') { e.preventDefault(); pay('card'); }
+    else if (e.altKey && e.key.toLowerCase() === 'n') { e.preventDefault(); openTab(); }
+  }
+  document.addEventListener('keydown', onKey);
+
+  view.append(
+    h('div', { class: 'page-head' }, h('h1', {}, 'البيع'), h('div', { class: 'spacer' }), todayBox),
+    tabBar,
+    h('div', { class: 'pos' },
+      h('div', {}, h('div', { style: 'margin-bottom:10px' }, picker.el), tableWrap),
+      h('aside', { class: 'pos-side' },
+        h('div', { class: 'pos-total' }, h('small', {}, 'المطلوب من الزبون'), totalAmount, totalSub),
+        h('div', { class: 'card', style: 'margin:0' },
+          h('div', { class: 'with-add' }, discType, discValue),
+          h('div', { class: 'with-add', style: 'margin-top:8px;align-items:center' }, received, h('span', { class: 'muted', style: 'white-space:nowrap' }, 'الباقي'), change),
+          h('div', { style: 'margin-top:8px' }, party)),
+        h('div', { class: 'pay-grid' },
+          h('button', { class: 'btn primary', onclick: () => pay('cash') }, 'نقدي', h('kbd', {}, 'F9')),
+          h('button', { class: 'btn primary', onclick: () => pay('card') }, 'بطاقة', h('kbd', {}, 'F10')),
+          h('button', { class: 'btn', onclick: () => pay('cliq') }, 'CLIQ'),
+          h('button', { class: 'btn', onclick: () => pay('wallet') }, 'محفظة'),
+          h('button', { class: 'btn', onclick: () => pay('credit') }, 'ذمم'),
+          h('button', { class: 'btn', onclick: () => pay('split') }, 'تقسيم الدفع')))));
+
+  draw();
+  loadToday();
+  return () => document.removeEventListener('keydown', onKey);
+}

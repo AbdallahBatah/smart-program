@@ -1,0 +1,352 @@
+import { audit, getSetting, setSetting, tx } from '../db.js';
+import { bad, notFound, intParam, readJson } from '../http.js';
+import { calcPurchase, calcSale, parseSaleQty, formatSaleQty } from '../../public/js/docs-calc.js';
+import { stockText } from './items.js';
+
+const PREFIX = { purchase: 'PUR', stock_in: 'IN', sale: 'SAL' };
+const TYPE_LABEL = { purchase: 'فاتورة مشتريات', stock_in: 'سند إدخال', sale: 'فاتورة مبيعات' };
+const PAY_METHODS = ['cash', 'card', 'cliq', 'wallet', 'credit'];
+
+const today = () => new Date().toISOString().slice(0, 10);
+const isDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+const perBoxOf = (item) => Math.max(1, item.strips_per_box) * Math.max(1, item.pills_per_strip);
+
+function nextNumber(db, type) {
+  const key = `seq_${type}`;
+  const seq = Number(getSetting(db, key, '0')) + 1;
+  setSetting(db, key, seq);
+  return { seq, number: `${PREFIX[type]}-${String(seq).padStart(6, '0')}` };
+}
+
+// الكمية المكتوبة (2.003) إلى أصغر وحدة. في الشراء الكسر يعني أصغر وحدة تجزئة.
+function baseQty(text, item, label, lineNo, { allowZero = false } = {}) {
+  if (allowZero && (text === undefined || text === null || text === '' || Number(text) === 0)) return 0;
+  const q = parseSaleQty(text);
+  if (!q) throw bad(`السطر ${lineNo}: ${label} غير صحيحة`);
+  const perBox = perBoxOf(item);
+  if (q.units >= perBox) throw bad(`السطر ${lineNo}: ${label} ${text} تتجاوز وحدات العلبة (${perBox})`);
+  return q.boxes * perBox + q.units;
+}
+
+function loadDocument(db, id) {
+  const doc = db
+    .prepare(
+      `SELECT d.*, s.name AS supplier_name FROM documents d LEFT JOIN suppliers s ON s.id = d.supplier_id WHERE d.id = ?`
+    )
+    .get(id);
+  if (!doc) throw notFound('المستند غير موجود');
+  return {
+    ...doc,
+    type_label: TYPE_LABEL[doc.type],
+    lines: db
+      .prepare(
+        `SELECT l.*, i.name AS item_name, i.code AS item_code
+         FROM document_lines l JOIN items i ON i.id = l.item_id WHERE l.document_id = ? ORDER BY l.line_no`
+      )
+      .all(id),
+    payments: db.prepare('SELECT method, amount_fils FROM document_payments WHERE document_id = ? ORDER BY id').all(id),
+  };
+}
+
+export function registerDocuments(router, db) {
+  // ---------- المشتريات وسندات الإدخال ----------
+  router.post('/api/purchases', async ({ req }) => {
+    const body = await readJson(req);
+    const type = body.type === 'stock_in' ? 'stock_in' : 'purchase';
+    const label = TYPE_LABEL[type];
+
+    const supplierId = body.supplier_id ? Number(body.supplier_id) : null;
+    if (supplierId && !db.prepare('SELECT 1 FROM suppliers WHERE id = ?').get(supplierId)) throw bad('المورد غير موجود', 'supplier_id');
+    if (type === 'purchase' && !supplierId) throw bad('اختر المورد', 'supplier_id');
+
+    const docDate = body.doc_date || today();
+    if (!isDate(docDate)) throw bad('تاريخ الفاتورة غير صحيح', 'doc_date');
+    const refNo = String(body.ref_no ?? '').trim() || null;
+    if (type === 'purchase' && !refNo) throw bad('اكتب رقم فاتورة المورد', 'ref_no');
+
+    const stockInKind = type === 'stock_in' ? (body.stock_in_kind === 'loan' ? 'loan' : 'purchase') : null;
+    let payMode = body.pay_mode === 'credit' ? 'credit' : 'cash';
+    if (stockInKind === 'loan') payMode = 'loan';
+    if (payMode === 'credit' && !supplierId) throw bad('الشراء بالذمم يحتاج مورداً', 'supplier_id');
+    if (stockInKind === 'loan' && !supplierId) throw bad('اختر الصيدلية أو الجهة المُعيرة', 'supplier_id');
+    let dueDate = null;
+    if (payMode === 'credit' && Number(body.due_days) > 0) {
+      const d = new Date(`${docDate}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + Math.trunc(Number(body.due_days)));
+      dueDate = d.toISOString().slice(0, 10);
+    }
+
+    if (!Array.isArray(body.lines) || !body.lines.length) throw bad('أضف مادة واحدة على الأقل');
+    const lines = body.lines.map((raw, index) => {
+      const n = index + 1;
+      const item = db
+        .prepare('SELECT i.*, t.rate_pct AS tax_pct FROM items i JOIN tax_rates t ON t.id = i.tax_id WHERE i.id = ?')
+        .get(Number(raw.item_id));
+      if (!item) throw bad(`السطر ${n}: المادة غير موجودة`);
+      const perBox = perBoxOf(item);
+      const qtyBase = baseQty(raw.qty, item, 'الكمية', n);
+      const bonusBase = baseQty(raw.bonus, item, 'البونص', n, { allowZero: true });
+      const cost = Number(raw.cost_fils);
+      if (!Number.isInteger(cost) || cost < 0) throw bad(`السطر ${n}: سعر الشراء غير صحيح`);
+      const sale = Number(raw.sale_fils);
+      if (!Number.isInteger(sale) || sale <= 0) throw bad(`السطر ${n}: اكتب سعر البيع`);
+      const expiry = raw.expiry || null;
+      if (expiry && !isDate(expiry)) throw bad(`السطر ${n}: تاريخ الانتهاء غير صحيح`);
+      if (item.has_expiry && !expiry) throw bad(`السطر ${n}: اكتب تاريخ انتهاء «${item.name}»`);
+      const pct = Number(raw.discount_pct) || 0;
+      if (pct < 0 || pct > 1000) throw bad(`السطر ${n}: نسبة الخصم غير صحيحة`);
+      return {
+        item, perBox, qtyBase, bonusBase, cost, sale, expiry,
+        discount_pct: pct,
+        discount_kind: raw.discount_kind === 'plain' ? 'plain' : 'bonus',
+        // سند الإدخال غير ضريبي.
+        tax_pct: type === 'purchase' ? item.tax_pct : 0,
+      };
+    });
+
+    const discount = body.discount && Number(body.discount.value) > 0
+      ? {
+          type: body.discount.type === 'amount' ? 'amount' : 'pct',
+          value: Number(body.discount.value),
+          kind: body.discount.kind === 'plain' ? 'plain' : 'bonus',
+        }
+      : null;
+    const calc = calcPurchase({
+      lines: lines.map((l) => ({
+        qty: l.qtyBase / l.perBox, bonus: l.bonusBase / l.perBox, cost_fils: l.cost,
+        discount_pct: l.discount_pct, discount_kind: l.discount_kind, tax_pct: l.tax_pct,
+      })),
+      discount,
+    });
+
+    const id = tx(db, () => {
+      // رقم فاتورة المورد لا يتكرر لنفس المورد.
+      if (type === 'purchase') {
+        const dup = db
+          .prepare("SELECT number FROM documents WHERE type = 'purchase' AND supplier_id = ? AND ref_no = ? AND status = 'posted'")
+          .get(supplierId, refNo);
+        if (dup) throw bad(`رقم الفاتورة ${refNo} مسجّل لهذا المورد في السند ${dup.number}`, 'ref_no');
+      }
+      const { seq, number } = nextNumber(db, type);
+      const { lastInsertRowid } = db
+        .prepare(
+          `INSERT INTO documents (type, number, seq, doc_date, supplier_id, ref_no, pay_mode, due_date, stock_in_kind,
+             gross_fils, line_discount_fils, invoice_discount_fils, net_fils, tax_fils, total_fils, discount_json, notes, user_name)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          type, number, seq, docDate, supplierId, refNo, payMode, dueDate, stockInKind,
+          calc.gross_fils, calc.line_discount_fils, calc.invoice_discount_fils, calc.net_fils, calc.tax_fils, calc.total_fils,
+          discount ? JSON.stringify(discount) : null, String(body.notes ?? '').trim() || null, body.user_name || null
+        );
+      const docId = Number(lastInsertRowid);
+
+      const findLot = db.prepare('SELECT * FROM lots WHERE item_id = ? AND expiry IS ? AND sale_fils = ?');
+      const insertLine = db.prepare(
+        `INSERT INTO document_lines (document_id, line_no, item_id, lot_id, expiry, qty_base, bonus_base, qty_text, price_fils, sale_fils,
+           discount_pct, discount_kind, gross_fils, net_fils, tax_pct, tax_fils, total_fils, cost_fils)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      lines.forEach((l, i) => {
+        const c = calc.lines[i];
+        const added = l.qtyBase + l.bonusBase;
+        // التشغيلة = المادة + تاريخ الانتهاء + سعر البيع. الإضافة إلى تشغيلة موجودة تعدّل كلفتها بالمتوسط.
+        let lot = findLot.get(l.item.id, l.expiry, l.sale);
+        if (lot) {
+          const cost = lot.qty_base > 0
+            ? Math.round((lot.cost_fils * lot.qty_base + c.unit_cost_fils * added) / (lot.qty_base + added))
+            : c.unit_cost_fils;
+          db.prepare('UPDATE lots SET qty_base = qty_base + ?, cost_fils = ? WHERE id = ?').run(added, cost, lot.id);
+        } else {
+          const res = db
+            .prepare('INSERT INTO lots (item_id, expiry, cost_fils, sale_fils, qty_base, source_type, source_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run(l.item.id, l.expiry, c.unit_cost_fils, l.sale, added, type, docId);
+          lot = { id: Number(res.lastInsertRowid) };
+        }
+        insertLine.run(
+          docId, i + 1, l.item.id, lot.id, l.expiry, l.qtyBase, l.bonusBase, stockText(l.qtyBase, l.perBox), l.cost, l.sale,
+          l.discount_pct, l.discount_kind, c.gross_fils, c.net_fils, l.tax_pct, c.tax_fils, c.total_fils, c.unit_cost_fils
+        );
+        // بطاقة المادة تحمل آخر سعر شراء وآخر سعر بيع، والرصيد القديم يبقى على سعر تشغيلته.
+        db.prepare("UPDATE items SET cost_fils = ?, sale_fils = ?, updated_at = datetime('now') WHERE id = ?").run(l.cost, l.sale, l.item.id);
+        if (supplierId && !l.item.supplier_id) db.prepare('UPDATE items SET supplier_id = ? WHERE id = ?').run(supplierId, l.item.id);
+      });
+      audit(db, { user: body.user_name, entity: 'documents', entityId: docId, action: 'create', after: { type, number, total_fils: calc.total_fils, lines: lines.length } });
+      return docId;
+    });
+    return loadDocument(db, id);
+  });
+
+  // ---------- المبيعات ----------
+  router.post('/api/sales', async ({ req }) => {
+    const body = await readJson(req);
+    if (!Array.isArray(body.lines) || !body.lines.length) throw bad('الفاتورة فارغة. أضف مادة أولاً.');
+    const now = today();
+
+    const lines = body.lines.map((raw, index) => {
+      const n = index + 1;
+      const item = db
+        .prepare('SELECT i.*, t.rate_pct AS tax_pct FROM items i JOIN tax_rates t ON t.id = i.tax_id WHERE i.id = ?')
+        .get(Number(raw.item_id));
+      if (!item) throw bad(`السطر ${n}: المادة غير موجودة`);
+      if (!item.is_active) throw bad(`«${item.name}» مادة موقوفة`);
+      const lot = db.prepare('SELECT * FROM lots WHERE id = ? AND item_id = ?').get(Number(raw.lot_id), item.id);
+      if (!lot) throw bad(`السطر ${n}: اختر تشغيلة «${item.name}»`);
+      if (lot.expiry && lot.expiry < now) throw bad(`«${item.name}» منتهية الصلاحية (${lot.expiry}) ولا تُباع`);
+
+      const q = parseSaleQty(raw.qty);
+      if (!q) throw bad(`السطر ${n}: الكمية غير صحيحة`);
+      const strips = Math.max(1, item.strips_per_box);
+      const pills = Math.max(1, item.pills_per_strip);
+      let unit = null;
+      let unitPrice = null;
+      let unitBase = 0;
+      if (q.units > 0) {
+        // وحدة التجزئة: شريط أو حبة. إن كان للمادة مستوى واحد فهو المقصود.
+        if (strips > 1 && pills > 1) unit = raw.unit === 'strip' ? 'strip' : 'pill';
+        else if (pills > 1) unit = 'pill';
+        else if (strips > 1) unit = 'strip';
+        else throw bad(`«${item.name}» لا تُباع بالتجزئة. عرّف وحداتها في بطاقة المادة.`);
+        unitPrice = unit === 'strip' ? item.strip_fils : item.pill_fils;
+        unitBase = unit === 'strip' ? pills : 1;
+        const limit = unit === 'strip' ? strips : strips * pills;
+        if (q.units >= limit) throw bad(`السطر ${n}: ${q.units} ${unit === 'strip' ? 'شريط' : 'حبة'} تساوي علبة أو أكثر. اكتبها علباً.`);
+        if (!unitPrice) throw bad(`«${item.name}» بلا سعر ${unit === 'strip' ? 'شريط' : 'حبة'}. حدده في بطاقة المادة.`);
+      }
+      const offer = item.offer_fils && item.offer_from <= now && item.offer_to >= now ? item.offer_fils : null;
+      const pct = Number(raw.discount_pct) || 0;
+      if (pct < 0 || pct > 100) throw bad(`السطر ${n}: نسبة الخصم غير صحيحة`);
+      if (pct > 0 && !item.is_discountable) throw bad(`«${item.name}» غير خاضعة للخصم`);
+      return {
+        item, lot, q, unit, perBox: strips * pills,
+        qtyBase: q.boxes * strips * pills + q.units * unitBase,
+        box_fils: offer ?? lot.sale_fils,
+        unit_fils: unitPrice,
+        discount_pct: pct,
+        tax_pct: item.tax_pct,
+      };
+    });
+
+    const discount = body.discount && body.discount.value !== '' && body.discount.value !== null && body.discount.value !== undefined
+      ? { type: ['pct', 'amount', 'final'].includes(body.discount.type) ? body.discount.type : 'pct', value: Number(body.discount.value) }
+      : null;
+    if (discount && (!Number.isFinite(discount.value) || discount.value < 0)) throw bad('قيمة الخصم غير صحيحة', 'discount');
+    const calc = calcSale({
+      lines: lines.map((l) => ({ boxes: l.q.boxes, units: l.q.units, box_fils: l.box_fils, unit_fils: l.unit_fils, discount_pct: l.discount_pct, tax_pct: l.tax_pct })),
+      discount,
+    });
+    if (discount && discount.type === 'final' && Math.round(discount.value) > calc.gross_fils - calc.line_discount_fils) {
+      throw bad('السعر النهائي أعلى من مجموع الفاتورة', 'discount');
+    }
+
+    const partyName = String(body.party_name ?? '').trim() || null;
+    let payments = Array.isArray(body.payments) && body.payments.length
+      ? body.payments.map((p) => ({ method: p.method, amount_fils: Math.round(Number(p.amount_fils)) }))
+      : [{ method: 'cash', amount_fils: calc.total_fils }];
+    payments = payments.filter((p) => p.amount_fils > 0 || calc.total_fils === 0);
+    for (const p of payments) {
+      if (!PAY_METHODS.includes(p.method)) throw bad('طريقة الدفع غير معروفة', 'payments');
+      if (!Number.isInteger(p.amount_fils) || p.amount_fils < 0) throw bad('مبلغ الدفع غير صحيح', 'payments');
+    }
+    const paid = payments.reduce((s, p) => s + p.amount_fils, 0);
+    if (paid !== calc.total_fils) throw bad(`مجموع الدفعات ${(paid / 1000).toFixed(3)} لا يساوي قيمة الفاتورة ${(calc.total_fils / 1000).toFixed(3)}`, 'payments');
+    if (payments.some((p) => p.method === 'credit') && !partyName) throw bad('البيع بالذمم يحتاج اسم الحساب', 'party_name');
+
+    const id = tx(db, () => {
+      // التحقق من الرصيد داخل المعاملة: مجموع الكمية المطلوبة من كل تشغيلة.
+      const wanted = new Map();
+      for (const l of lines) wanted.set(l.lot.id, (wanted.get(l.lot.id) || 0) + l.qtyBase);
+      for (const [lotId, qty] of wanted) {
+        const lot = db.prepare('SELECT l.qty_base, i.name FROM lots l JOIN items i ON i.id = l.item_id WHERE l.id = ?').get(lotId);
+        if (lot.qty_base < qty) {
+          const line = lines.find((l) => l.lot.id === lotId);
+          throw bad(`رصيد «${lot.name}» في هذه التشغيلة ${stockText(lot.qty_base, line.perBox)} لا يكفي`);
+        }
+      }
+      const { seq, number } = nextNumber(db, 'sale');
+      const costs = lines.map((l) => Math.round((l.lot.cost_fils * l.qtyBase) / l.perBox));
+      const { lastInsertRowid } = db
+        .prepare(
+          `INSERT INTO documents (type, number, seq, doc_date, party_name, pay_mode, gross_fils, line_discount_fils, invoice_discount_fils,
+             net_fils, tax_fils, total_fils, cost_fils, discount_json, notes, user_name)
+           VALUES ('sale', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          number, seq, now, partyName, payments.length > 1 ? 'split' : payments[0]?.method ?? 'cash',
+          calc.gross_fils, calc.line_discount_fils, calc.invoice_discount_fils, calc.total_fils - calc.tax_fils, calc.tax_fils, calc.total_fils,
+          costs.reduce((s, c) => s + c, 0), discount ? JSON.stringify(discount) : null, String(body.notes ?? '').trim() || null, body.user_name || null
+        );
+      const docId = Number(lastInsertRowid);
+      const insertLine = db.prepare(
+        `INSERT INTO document_lines (document_id, line_no, item_id, lot_id, expiry, qty_base, qty_text, unit, price_fils, unit_price_fils,
+           discount_pct, gross_fils, net_fils, tax_pct, tax_fils, total_fils, cost_fils)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      lines.forEach((l, i) => {
+        const c = calc.lines[i];
+        insertLine.run(
+          docId, i + 1, l.item.id, l.lot.id, l.lot.expiry, l.qtyBase, formatSaleQty(l.q), l.unit, l.box_fils, l.unit_fils,
+          l.discount_pct, c.gross_fils, c.net_fils, l.tax_pct, c.tax_fils, c.total_fils, costs[i]
+        );
+        db.prepare('UPDATE lots SET qty_base = qty_base - ? WHERE id = ?').run(l.qtyBase, l.lot.id);
+      });
+      const insertPayment = db.prepare('INSERT INTO document_payments (document_id, method, amount_fils) VALUES (?, ?, ?)');
+      for (const p of payments) insertPayment.run(docId, p.method, p.amount_fils);
+      audit(db, { user: body.user_name, entity: 'documents', entityId: docId, action: 'create', after: { type: 'sale', number, total_fils: calc.total_fils, lines: lines.length } });
+      return docId;
+    });
+    const doc = loadDocument(db, id);
+    doc.controlled_items = lines.filter((l) => l.item.is_controlled).map((l) => l.item.name);
+    return doc;
+  });
+
+  // ---------- العرض ----------
+  router.get('/api/documents', ({ query }) => {
+    const where = ["d.status = 'posted'"];
+    const args = {};
+    const types = (query.get('type') || '').split(',').filter((t) => PREFIX[t]);
+    if (types.length) where.push(`d.type IN (${types.map((t) => `'${t}'`).join(',')})`);
+    const q = (query.get('q') || '').trim();
+    if (q) {
+      where.push('(d.number LIKE :q OR d.ref_no LIKE :q OR s.name LIKE :q OR d.party_name LIKE :q)');
+      args.q = `%${q}%`;
+    }
+    for (const [param, op] of [['from', '>='], ['to', '<=']]) {
+      if (isDate(query.get(param))) {
+        where.push(`d.doc_date ${op} :${param}`);
+        args[param] = query.get(param);
+      }
+    }
+    const limit = Math.min(200, Math.max(1, Number(query.get('limit')) || 50));
+    const offset = Math.max(0, Number(query.get('offset')) || 0);
+    const from = `FROM documents d LEFT JOIN suppliers s ON s.id = d.supplier_id WHERE ${where.join(' AND ')}`;
+    const totals = db.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(d.total_fils), 0) AS total_fils ${from}`).get(args);
+    const rows = db
+      .prepare(
+        `SELECT d.id, d.type, d.number, d.doc_date, d.created_at, d.ref_no, d.pay_mode, d.party_name, d.total_fils, d.tax_fils, d.cost_fils,
+                d.invoice_discount_fils, d.stock_in_kind, d.user_name, s.name AS supplier_name,
+                (SELECT COUNT(*) FROM document_lines l WHERE l.document_id = d.id) AS line_count
+         ${from} ORDER BY d.id DESC LIMIT ${limit} OFFSET ${offset}`
+      )
+      .all(args)
+      .map((r) => ({ ...r, type_label: TYPE_LABEL[r.type] }));
+    return { ...totals, limit, offset, rows };
+  });
+
+  // ملخص مبيعات اليوم لشاشة البيع.
+  router.get('/api/sales/today', () => {
+    const now = today();
+    const head = db
+      .prepare("SELECT COUNT(*) AS count, COALESCE(SUM(total_fils), 0) AS total_fils FROM documents WHERE type = 'sale' AND status = 'posted' AND doc_date = ?")
+      .get(now);
+    const methods = db
+      .prepare(
+        `SELECT p.method, COALESCE(SUM(p.amount_fils), 0) AS amount_fils FROM document_payments p
+         JOIN documents d ON d.id = p.document_id WHERE d.type = 'sale' AND d.status = 'posted' AND d.doc_date = ? GROUP BY p.method`
+      )
+      .all(now);
+    return { date: now, ...head, methods };
+  });
+
+  router.get('/api/documents/:id', ({ params }) => loadDocument(db, intParam(params.id)));
+}

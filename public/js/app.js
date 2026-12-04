@@ -1,9 +1,13 @@
 import { lookups, refreshLookups } from './api.js';
-import { h, toast } from './ui.js';
+import { h, toast, setChildren } from './ui.js';
 import { itemsPage } from './pages/items.js';
 import { definitionsPage } from './pages/definitions.js';
+import { purchasesPage } from './pages/purchases.js';
+import { salesPage } from './pages/sales.js';
+import { invoicesPage } from './pages/documents.js';
 
-const routes = { items: itemsPage, definitions: definitionsPage };
+const routes = { sales: salesPage, purchases: purchasesPage, invoices: invoicesPage, items: itemsPage, definitions: definitionsPage };
+const HOME = 'sales';
 const view = document.getElementById('view');
 let cleanup = null;
 
@@ -14,8 +18,9 @@ function showPharmacyName() {
 }
 
 async function render() {
-  const route = (location.hash.replace(/^#\/?/, '') || 'items').split('/')[0];
-  const page = routes[route] || routes.items;
+  let route = (location.hash.replace(/^#\/?/, '') || HOME).split('/')[0];
+  if (!routes[route]) route = HOME;
+  const page = routes[route];
   document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === route));
   if (cleanup) cleanup();
   view.replaceChildren();
@@ -33,7 +38,7 @@ async function boot() {
   try {
     await refreshLookups();
   } catch (err) {
-    view.replaceChildren(
+    setChildren(view, 
       h('div', { class: 'empty' },
         h('h2', {}, 'تعذّر تحميل البيانات'),
         h('p', {}, err.message),

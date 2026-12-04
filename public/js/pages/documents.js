@@ -1,0 +1,135 @@
+import { api } from '../api.js';
+import { h, money, formatDate, toast, debounce, setChildren } from '../ui.js';
+
+export const PAY_LABEL = { cash: 'نقدي', card: 'بطاقة', cliq: 'CLIQ', wallet: 'محفظة', credit: 'ذمم', split: 'مقسّم', loan: 'إعارة' };
+const UNIT_LABEL = { strip: 'شريط', pill: 'حبة' };
+const PAGE = 50;
+
+// عرض مستند للقراءة في لوحة جانبية.
+export async function openDocument(id) {
+  let doc;
+  try {
+    doc = await api.get(`/api/documents/${id}`);
+  } catch (err) {
+    return toast(err.message, 'error');
+  }
+  const root = document.getElementById('drawer-root');
+  const isSale = doc.type === 'sale';
+  const close = () => { document.removeEventListener('keydown', onKey); root.replaceChildren(); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const kv = (label, value) => h('div', {}, h('small', {}, label), h('span', {}, value || '—'));
+  const row = (label, value, cls = '') => h('div', { class: `row ${cls}` }, h('span', {}, label), h('b', { class: 'num' }, value));
+
+  const drawer = h('div', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': doc.type_label },
+    h('div', { class: 'drawer-head' },
+      h('h2', {}, doc.type_label), h('span', { class: 'code num' }, doc.number),
+      h('div', { class: 'spacer' }),
+      h('button', { class: 'btn ghost', onclick: close }, 'إغلاق', h('kbd', {}, 'Esc'))),
+    h('div', { class: 'drawer-body' },
+      h('section', { class: 'card' }, h('div', { class: 'kv' },
+        kv('التاريخ', h('span', { class: 'num' }, formatDate(doc.doc_date))),
+        kv(isSale ? 'الحساب' : 'المورد', isSale ? doc.party_name : doc.supplier_name),
+        isSale ? null : kv('رقم فاتورة المورد', doc.ref_no && h('span', { class: 'num' }, doc.ref_no)),
+        kv('الدفع', PAY_LABEL[doc.pay_mode] || doc.pay_mode),
+        doc.due_date ? kv('الاستحقاق', h('span', { class: 'num' }, formatDate(doc.due_date))) : null,
+        doc.notes ? kv('ملاحظات', doc.notes) : null)),
+      h('section', { class: 'card' },
+        h('table', { class: 'mini' },
+          h('thead', {}, h('tr', {},
+            h('th', {}, 'المادة'), h('th', {}, 'الانتهاء'), h('th', { class: 'end' }, 'الكمية'),
+            isSale ? null : h('th', { class: 'end' }, 'بونص'),
+            h('th', { class: 'end' }, isSale ? 'السعر' : 'سعر الشراء'),
+            h('th', { class: 'end' }, 'خصم'), h('th', { class: 'end' }, 'المجموع'))),
+          h('tbody', {}, ...doc.lines.map((l) => h('tr', {},
+            h('td', { class: 'ltr' }, l.item_name),
+            h('td', { class: 'num' }, formatDate(l.expiry)),
+            h('td', { class: 'end num' }, l.qty_text, l.unit ? ` ${UNIT_LABEL[l.unit]}` : ''),
+            isSale ? null : h('td', { class: 'end num' }, l.bonus_base || ''),
+            h('td', { class: 'end num' }, money(l.price_fils)),
+            h('td', { class: 'end num' }, l.discount_pct ? `${l.discount_pct}%` : ''),
+            h('td', { class: 'end num' }, money(isSale ? l.total_fils : l.net_fils))))))),
+      h('div', { class: 'totals', style: 'max-width:340px;margin-inline-start:auto' },
+        row('المجموع', money(doc.gross_fils)),
+        doc.line_discount_fils ? row('خصم السطور', money(doc.line_discount_fils)) : null,
+        doc.invoice_discount_fils ? row('خصم الفاتورة', money(doc.invoice_discount_fils)) : null,
+        row(isSale ? 'منها ضريبة' : 'الضريبة', money(doc.tax_fils)),
+        row('النهائي', money(doc.total_fils), 'grand'),
+        ...doc.payments.map((p) => row(PAY_LABEL[p.method] || p.method, money(p.amount_fils))))));
+  document.addEventListener('keydown', onKey);
+  setChildren(root, h('div', { class: 'scrim', onclick: close }), drawer);
+}
+
+// قائمة مستندات مع بحث وفلتر تاريخ. تعيد دالة لإعادة التحميل.
+export function documentList(container, { types }) {
+  const state = { q: '', from: '', to: '', type: '', offset: 0 };
+  const search = h('input', { type: 'search', placeholder: 'ابحث برقم السند أو رقم الفاتورة أو الاسم', autocomplete: 'off' });
+  const from = h('input', { type: 'date', 'aria-label': 'من تاريخ', style: 'width:auto' });
+  const to = h('input', { type: 'date', 'aria-label': 'إلى تاريخ', style: 'width:auto' });
+  const typeSelect = types.length > 1
+    ? h('select', { 'aria-label': 'النوع' }, h('option', { value: '' }, 'كل الأنواع'), ...types.map(([value, label]) => h('option', { value }, label)))
+    : null;
+  const summary = h('div', { class: 'muted' });
+  const wrap = h('div', { class: 'table-wrap' });
+  const pager = h('div', { class: 'pager' });
+  const showParty = types.some(([t]) => t !== 'sale');
+
+  container.append(h('div', { class: 'toolbar' }, h('div', { class: 'search' }, search), typeSelect, from, to), summary, wrap, pager);
+
+  async function load() {
+    const params = new URLSearchParams({ type: state.type || types.map(([t]) => t).join(','), limit: PAGE, offset: state.offset });
+    for (const k of ['q', 'from', 'to']) if (state[k]) params.set(k, state[k]);
+    let res;
+    try {
+      res = await api.get(`/api/documents?${params}`);
+    } catch (err) {
+      return toast(err.message, 'error');
+    }
+    setChildren(summary, res.total
+      ? h('span', {}, h('b', { class: 'num' }, res.total), ' مستند بمجموع ', h('b', { class: 'num' }, money(res.total_fils)))
+      : '');
+    summary.style.margin = res.total ? '0 0 8px' : '0';
+    if (!res.rows.length) {
+      setChildren(wrap, h('div', { class: 'empty' },
+        h('h2', {}, state.q || state.from || state.to || state.type ? 'لا مستندات مطابقة' : 'لا مستندات بعد'),
+        h('p', {}, state.q || state.from || state.to || state.type ? 'غيّر البحث أو التاريخ.' : 'تظهر هنا المستندات بعد حفظها.')));
+    } else {
+      setChildren(wrap, h('table', { class: 'grid' },
+        h('thead', {}, h('tr', {},
+          h('th', {}, 'رقم السند'), h('th', {}, 'التاريخ'), h('th', {}, 'النوع'),
+          h('th', {}, showParty ? 'المورد أو الحساب' : 'الحساب'),
+          showParty ? h('th', { class: 'hide-sm' }, 'فاتورة المورد') : null,
+          h('th', {}, 'الدفع'), h('th', { class: 'end hide-sm' }, 'السطور'), h('th', { class: 'end' }, 'النهائي'))),
+        h('tbody', {}, ...res.rows.map((r) => h('tr', { tabIndex: 0, onclick: () => openDocument(r.id), onkeydown: (e) => { if (e.key === 'Enter') openDocument(r.id); } },
+          h('td', { class: 'num' }, h('b', {}, r.number)),
+          h('td', { class: 'num' }, formatDate(r.doc_date)),
+          h('td', {}, r.type_label, r.stock_in_kind === 'loan' ? h('span', { class: 'tag info', style: 'margin-inline-start:6px' }, 'إعارة') : null),
+          h('td', {}, r.supplier_name || r.party_name || h('span', { class: 'muted' }, '—')),
+          showParty ? h('td', { class: 'num hide-sm' }, r.ref_no || '') : null,
+          h('td', {}, PAY_LABEL[r.pay_mode] || r.pay_mode),
+          h('td', { class: 'end num hide-sm' }, r.line_count),
+          h('td', { class: 'end num' }, h('b', {}, money(r.total_fils))))))));
+    }
+    const shown = Math.min(res.total, state.offset + PAGE);
+    pager.hidden = res.total <= PAGE;
+    setChildren(pager, 
+      h('span', {}, 'عرض ', h('span', { class: 'num' }, `${state.offset + 1}–${shown}`), ' من ', h('span', { class: 'num' }, res.total)),
+      h('div', { class: 'spacer' }),
+      h('button', { class: 'btn small', disabled: state.offset === 0, onclick: () => { state.offset = Math.max(0, state.offset - PAGE); load(); } }, 'السابق'),
+      h('button', { class: 'btn small', disabled: shown >= res.total, onclick: () => { state.offset += PAGE; load(); } }, 'التالي'));
+  }
+
+  const change = () => { state.offset = 0; load(); };
+  search.addEventListener('input', debounce(() => { state.q = search.value.trim(); change(); }));
+  from.addEventListener('change', () => { state.from = from.value; change(); });
+  to.addEventListener('change', () => { state.to = to.value; change(); });
+  typeSelect?.addEventListener('change', () => { state.type = typeSelect.value; change(); });
+  load();
+  return load;
+}
+
+// صفحة كشف الفواتير: كل الأنواع.
+export async function invoicesPage(view) {
+  view.append(h('div', { class: 'page-head' }, h('h1', {}, 'كشف الفواتير')));
+  documentList(view, { types: [['sale', 'فاتورة مبيعات'], ['purchase', 'فاتورة مشتريات'], ['stock_in', 'سند إدخال']] });
+  return () => document.getElementById('drawer-root').replaceChildren();
+}

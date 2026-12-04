@@ -18,6 +18,11 @@ export function h(tag, attrs = {}, ...children) {
   return el;
 }
 
+// يستبدل محتوى العنصر متجاهلاً null و false، لأن replaceChildren يطبعها كنص.
+export function setChildren(el, ...children) {
+  el.replaceChildren(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+}
+
 export const money = (fils) => (fils === null || fils === undefined ? '—' : fromFils(fils));
 
 export function qty(value) {

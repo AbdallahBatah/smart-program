@@ -5,7 +5,20 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-const SCHEMA_VERSION = 2;
+const BASE_VERSION = 2; // إصدار schema.sql
+const MIGRATIONS = [[3, '003-documents.sql']];
+
+function runScript(db, sql, version) {
+  db.exec('BEGIN');
+  try {
+    db.exec(sql);
+    db.exec(`PRAGMA user_version = ${version}`);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
 
 // الإصدار 2: المورد اختياري في المادة، وعلامة «وحدة التجزئة غير محددة».
 // SQLite لا يزيل NOT NULL مباشرة، فيُعاد بناء جدول المواد مع نسخ بياناته.
@@ -40,19 +53,15 @@ export function openDb(path = process.env.DB_PATH || join(here, '..', 'data', 'p
   const db = new DatabaseSync(path);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 
-  const { user_version } = db.prepare('PRAGMA user_version').get();
-  if (user_version === 0) {
-    db.exec('BEGIN');
-    try {
-      db.exec(readFileSync(join(here, 'schema.sql'), 'utf8'));
-      db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-      db.exec('COMMIT');
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
-    }
-  } else if (user_version === 1) {
+  const version = () => db.prepare('PRAGMA user_version').get().user_version;
+  if (version() === 0) {
+    runScript(db, readFileSync(join(here, 'schema.sql'), 'utf8'), BASE_VERSION);
+  } else if (version() === 1) {
     migrateToV2(db);
+  }
+  // ترقيات لاحقة: ملف لكل إصدار في مجلد migrations.
+  for (const [target, file] of MIGRATIONS) {
+    if (version() < target) runScript(db, readFileSync(join(here, 'migrations', file), 'utf8'), target);
   }
   return db;
 }

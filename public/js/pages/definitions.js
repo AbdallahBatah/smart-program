@@ -1,5 +1,5 @@
 import { api, lookups, refreshLookups } from '../api.js';
-import { h, toast, confirmDialog, promptDialog } from '../ui.js';
+import { h, toast, confirmDialog, promptDialog, setChildren } from '../ui.js';
 
 const METHODS = [
   ['multiply', 'ضرب: التكلفة × (1 + الضريبة) × (1 + الربح)'],
@@ -113,7 +113,7 @@ export async function definitionsPage(view, { onLookupsChanged }) {
   }
 
   function render() {
-    grid.replaceChildren(
+    setChildren(grid, 
       general(),
       pricingRules(),
       simpleList({ title: 'الموردون والوكلاء', path: '/api/suppliers', rows: lookups.suppliers, label: 'مورد' }),

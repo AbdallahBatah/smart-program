@@ -5,6 +5,7 @@ import { openDb } from './db.js';
 import { createRouter, HttpError, sendJson, serveStatic } from './http.js';
 import { registerLookups } from './routes/lookups.js';
 import { registerItems } from './routes/items.js';
+import { registerDocuments } from './routes/documents.js';
 
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -12,6 +13,7 @@ export function createApp(db = openDb()) {
   const router = createRouter();
   registerLookups(router, db);
   registerItems(router, db);
+  registerDocuments(router, db);
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');

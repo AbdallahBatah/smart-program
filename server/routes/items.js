@@ -180,7 +180,7 @@ function alternatives(db, item) {
   }));
 }
 
-function loadItem(db, id) {
+export function loadItem(db, id) {
   const item = db.prepare('SELECT * FROM items WHERE id = ?').get(id);
   if (!item) throw notFound('المادة غير موجودة');
   const lots = db
@@ -188,8 +188,12 @@ function loadItem(db, id) {
     .all(id);
   const perBox = Math.max(1, item.strips_per_box) * Math.max(1, item.pills_per_strip);
   const qty_base = lots.reduce((sum, l) => sum + l.qty_base, 0);
+  const tax = db.prepare('SELECT rate_pct FROM tax_rates WHERE id = ?').get(item.tax_id);
+  const sci = item.scientific_id ? db.prepare('SELECT name FROM scientific_names WHERE id = ?').get(item.scientific_id) : null;
   return {
     ...item,
+    tax_pct: tax ? tax.rate_pct : 0,
+    scientific_name: sci ? sci.name : null,
     barcodes: db.prepare('SELECT barcode FROM item_barcodes WHERE item_id = ? ORDER BY id').all(id).map((b) => b.barcode),
     lots: lots.map((l) => ({ ...l, qty_boxes: l.qty_base / perBox, qty_text: stockText(l.qty_base, perBox) })),
     qty_base,
@@ -258,6 +262,16 @@ export function registerItems(router, db) {
          LEFT JOIN (SELECT item_id, SUM(qty_base) AS q FROM lots GROUP BY item_id) st ON st.item_id = i.id`
       )
       .get();
+  });
+
+  // مطابقة تامة لكود المادة أو أحد باركوداتها (قراءة الباركود في البيع والشراء).
+  router.get('/api/items/by-code/:code', ({ params }) => {
+    const code = String(params.code).trim();
+    const row =
+      db.prepare('SELECT item_id AS id FROM item_barcodes WHERE barcode = ?').get(code) ||
+      db.prepare('SELECT id FROM items WHERE code = ?').get(code);
+    if (!row) throw notFound('لا توجد مادة بهذا الكود');
+    return loadItem(db, row.id);
   });
 
   router.get('/api/items/:id', ({ params }) => loadItem(db, intParam(params.id)));
