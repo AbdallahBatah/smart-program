@@ -7,6 +7,12 @@ const fromFils = (f) => (f / 1000).toFixed(3);
 const localTime = (utc) => (utc ? new Date(`${utc.replace(' ', 'T')}Z`).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
 
 export async function cashPage(view) {
+  if (window.__DEMO__) {
+    view.append(h('div', { class: 'page-head' }, h('h1', {}, 'الصندوق')),
+      h('div', { class: 'card' }, h('h3', {}, 'هذه الشاشة في البرنامج الفعلي'),
+        h('p', {}, 'سندات القبض والصرف، المصاريف بتصنيفاتها، حركة الدرج النقدي، وإغلاق الوردية تعمل في البرنامج الفعلي على Replit.')));
+    return;
+  }
   const meta = await api.get('/api/cash/meta');
   const today = new Date().toISOString().slice(0, 10);
   let editing = null;

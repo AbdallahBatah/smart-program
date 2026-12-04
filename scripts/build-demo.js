@@ -13,11 +13,25 @@ const read = (p) => readFileSync(join(root, p), 'utf8');
 // [المسار الفعلي، المسار الذي تستورده به بقية الملفات]
 const modules = [
   ['public/js/pricing.js'], ['public/js/docs-calc.js'], ['public/js/ui.js'],
-  ['scripts/demo-api.js', 'public/js/api.js'], ['public/js/print.js'], ['public/js/help.js'], ['public/js/edit-bus.js'], ['public/js/icons.js'], ['public/js/auth-ui.js'], ['public/js/ai-tools.js'], ['public/js/stock-tools.js'], ['public/js/barcode.js'], ['public/js/labels.js'],
-  ['public/js/item-picker.js'], ['public/js/pages/documents.js'], ['public/js/pages/item-tools.js'],
+  ['scripts/demo-api.js', 'public/js/api.js'], ['public/js/print.js'], ['public/js/help.js'], ['public/js/edit-bus.js'], ['public/js/icons.js'], ['public/js/auth-ui.js'], ['public/js/ai-tools.js'], ['public/js/barcode.js'], ['public/js/labels.js'],
+  ['public/js/item-picker.js'], ['public/js/stock-tools.js'], ['public/js/pages/documents.js'], ['public/js/pages/item-tools.js'],
   ['public/js/pages/item-card.js'], ['public/js/pages/items.js'], ['public/js/pages/definitions.js'],
   ['public/js/pages/purchases.js'], ['public/js/pages/vouchers.js'], ['public/js/pages/sales.js'], ['public/js/pages/assistant.js'], ['public/js/pages/reports.js'], ['public/js/pages/stocktake.js'], ['public/js/pages/cash.js'], ['public/js/app.js'],
 ];
+
+// فحص الترتيب: كل ملف يجب أن يأتي بعد ما يستورده، وإلا تتعطل النسخة التجريبية عند التشغيل.
+{
+  const seen = new Set();
+  for (const [file, alias = file] of modules) {
+    for (const m of read(file).matchAll(/from\s+'(\.{1,2}\/[^']+)'/g)) {
+      const base = file.split('/').slice(0, -1);
+      for (const part of m[1].split('/')) { if (part === '..') base.pop(); else if (part !== '.') base.push(part); }
+      const target = base.join('/');
+      if (!seen.has(target)) throw new Error(`ترتيب الوحدات خاطئ: ${file} يستورد ${target} قبل تحميله`);
+    }
+    seen.add(alias);
+  }
+}
 
 function wrap([file, alias = file]) {
   const names = [];
