@@ -531,3 +531,6 @@ dialog.ask { border: 0; border-radius: 14px; box-shadow: 0 20px 60px rgba(7, 46,
 .login-mark { width: 62px; height: 62px; border-radius: 16px; margin: 0 auto; display: grid; place-items: center; background: var(--green-soft); color: var(--green); font-size: 40px; font-weight: 700; line-height: 1; }
 .perm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px 14px; margin: 10px 0; }
 .user-form { background: var(--paper); border-radius: var(--radius); padding: 14px; margin-top: 8px; }
+
+/* المحاسبة */
+.bs-head { margin: 14px 0 4px; font-size: 13.5px; color: var(--green-deep); }

@@ -12,16 +12,17 @@ import { stocktakePage } from './pages/stocktake.js';
 import { cashPage } from './pages/cash.js';
 import { accountsPage } from './pages/accounts.js';
 import { insurancePage } from './pages/insurance.js';
+import { accountingPage } from './pages/accounting.js';
 import { icon, autoIcons, NAV_ICONS } from './icons.js';
 import { session, can, loadSession, loginScreen } from './auth-ui.js';
 
 // الصلاحية المطلوبة لكل شاشة.
-const ROUTE_PERM = { assistant: 'reports', sales: 'sales', purchases: 'purchases', returns: 'returns', cash: 'cash', accounts: 'cash', insurance: 'insurance', stocktake: 'stocktake', reports: 'reports' };
+const ROUTE_PERM = { assistant: 'reports', sales: 'sales', purchases: 'purchases', returns: 'returns', cash: 'cash', accounts: 'cash', insurance: 'insurance', accounting: 'accounting', stocktake: 'stocktake', reports: 'reports' };
 import { openHelp } from './help.js';
 import { api } from './api.js';
 import { notifications, onNotification } from './ui.js';
 
-const routes = { assistant: assistantPage, sales: salesPage, purchases: purchasesPage, returns: vouchersPage, invoices: invoicesPage, items: itemsPage, definitions: definitionsPage, reports: reportsPage, stocktake: stocktakePage, cash: cashPage, accounts: accountsPage, insurance: insurancePage };
+const routes = { assistant: assistantPage, sales: salesPage, purchases: purchasesPage, returns: vouchersPage, invoices: invoicesPage, items: itemsPage, definitions: definitionsPage, reports: reportsPage, stocktake: stocktakePage, cash: cashPage, accounts: accountsPage, insurance: insurancePage, accounting: accountingPage };
 const HOME = 'sales';
 const view = document.getElementById('view');
 let cleanup = null;

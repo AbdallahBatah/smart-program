@@ -310,3 +310,44 @@ test('التأمين: بيع بتحمّل المريض، مطالبة، وتحص
     await close();
   }
 });
+
+test('المحاسبة: الميزان متوازن، المخزون يطابق الرصيد الفعلي، والقوائم متسقة', async () => {
+  const { call, db, a, b, close } = await start([], {});
+  try {
+    const lot = db.prepare('SELECT id FROM lots WHERE item_id = ?').get(a.id);
+    const lotB = db.prepare('SELECT id FROM lots WHERE item_id = ?').get(b.id);
+    await call('POST', '/api/sales', { lines: [{ item_id: a.id, lot_id: lot.id, qty: '2' }] });
+    await call('POST', '/api/sales', { lines: [{ item_id: b.id, lot_id: lotB.id, qty: '1' }], party_name: 'أحمد', payments: [{ method: 'credit', amount_fils: 3000 }] });
+    await call('POST', '/api/purchases', { type: 'purchase', supplier_id: 1, ref_no: 'CR9', pay_mode: 'credit', lines: [{ item_id: a.id, qty: '3', cost_fils: 2000, sale_fils: 3000, expiry: '2099-01-01' }] });
+    await call('POST', '/api/cash/vouchers', { type: 'payment', kind: 'expense', category_id: 2, amount_fils: 5000 });
+    await call('POST', '/api/cash/vouchers', { type: 'payment', kind: 'supplier', supplier_id: 1, amount_fils: 4000, method: 'bank' });
+    await call('POST', '/api/cash/vouchers', { type: 'receipt', kind: 'customer', party_name: 'أحمد', amount_fils: 1000 });
+    await call('PUT', '/api/accounts/opening', { kind: 'supplier', supplier_id: 1, amount_fils: 7000, as_of: '2026-01-01' });
+    await call('POST', '/api/stocktake', { lines: [{ lot_id: lotB.id, counted: '8' }] });
+    await call('POST', '/api/stock-vouchers', { type: 'dispose', reason: 'damaged', lines: [{ item_id: b.id, lot_id: lotB.id, qty: '1' }] });
+    const bad1 = await call('POST', '/api/accounting/journal', { memo: 'x', lines: [{ account: '1102', debit_fils: 1000 }, { account: '3101', credit_fils: 900 }] });
+    assert.equal(bad1.status, 400);
+    const jv = await call('POST', '/api/accounting/journal', { memo: 'إيداع رأس مال', lines: [{ account: '1102', debit_fils: 50000 }, { account: '3101', credit_fils: 50000 }] });
+    assert.equal(jv.body.number, 'JV-000001');
+
+    const trial = (await call('GET', '/api/accounting/trial?from=2000-01-01&to=2099-12-31')).body;
+    assert.equal(trial.totals.debit_fils, trial.totals.credit_fils);
+    assert.equal(trial.totals.balance_fils, 0);
+    const bal = (code) => trial.rows.find((r) => r.code === code)?.balance_fils || 0;
+    const stock = db.prepare('SELECT SUM(qty_base * cost_fils) AS v FROM lots').get().v; // وحدة العلبة = 1 في بيانات الاختبار
+    assert.equal(bal('1301'), stock);
+    assert.equal(bal('2101'), -(7000 + 6240 - 4000));
+    assert.equal(bal('1201'), 3000 - 1000);
+    assert.equal(bal('5202'), 5000);
+    assert.equal(bal('1102'), 50000 - 4000);
+
+    const st = (await call('GET', '/api/accounting/statements?from=2000-01-01&to=2099-12-31')).body;
+    assert.equal(st.balance.assets_fils, st.balance.liabilities_fils + st.balance.equity_fils);
+    assert.equal(st.trading.gross_fils, st.trading.sales_fils - st.trading.returns_fils - st.trading.cogs_fils);
+    const led = (await call('GET', '/api/accounting/ledger?account=2101&from=2000-01-01&to=2099-12-31')).body;
+    assert.equal(led.balance_fils, bal('2101'));
+    assert.equal(led.rows.length, 3);
+  } finally {
+    await close();
+  }
+});

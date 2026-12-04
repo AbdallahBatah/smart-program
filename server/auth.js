@@ -8,7 +8,7 @@ import { currentUser } from './context.js';
 export const PERMISSIONS = {
   sales: 'البيع', purchases: 'المشتريات وسندات الإدخال', returns: 'المرتجعات وسندات الإخراج والإتلاف', docs_delete: 'حذف المستندات',
   items_edit: 'تعديل المواد والأسعار', stocktake: 'الجرد', cash: 'الصندوق وإغلاق الوردية', reports: 'التقارير ولوحة المؤشرات (تُظهر الكلفة والربح)',
-  insurance: 'التأمين والمطالبات وتعريف المرضى', ai: 'المساعد الذكي', definitions: 'التعريفات والإعدادات ونقل البيانات', users: 'إدارة المستخدمين',
+  insurance: 'التأمين والمطالبات وتعريف المرضى', accounting: 'المحاسبة (القيود والقوائم المالية)', ai: 'المساعد الذكي', definitions: 'التعريفات والإعدادات ونقل البيانات', users: 'إدارة المستخدمين',
 };
 export const ROLES = {
   admin: { label: 'مدير', permissions: Object.keys(PERMISSIONS) },
@@ -33,6 +33,7 @@ export function requiredPermission(method, path) {
   if (path.startsWith('/api/documents')) return method === 'DELETE' ? 'docs_delete' : null;
   if (path.startsWith('/api/cash') || path.startsWith('/api/accounts') || path.startsWith('/api/cheques')) return 'cash';
   if (path.startsWith('/api/insurance') || path.startsWith('/api/patients')) return write ? 'insurance' : null;
+  if (path.startsWith('/api/accounting')) return 'accounting';
   if (path.startsWith('/api/reports') || path.startsWith('/api/dashboard')) return 'reports';
   if (path.startsWith('/api/ai')) return 'ai';
   return null;

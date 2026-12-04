@@ -55,7 +55,7 @@ const BY_WORD = {
 };
 
 export const NAV_ICONS = {
-  assistant: 'spark', sales: 'cart', purchases: 'truck', returns: 'swap', invoices: 'file', items: 'box', definitions: 'gear', reports: 'chart', stocktake: 'check', cash: 'cash', accounts: 'list', insurance: 'shield',
+  assistant: 'spark', sales: 'cart', purchases: 'truck', returns: 'swap', invoices: 'file', items: 'box', definitions: 'gear', reports: 'chart', stocktake: 'check', cash: 'cash', accounts: 'list', insurance: 'shield', accounting: 'file',
 };
 
 function decorate(btn) {
