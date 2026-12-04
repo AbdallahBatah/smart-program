@@ -145,3 +145,39 @@ export function chooseOption({ title, message, options, emptyLabel = 'لا خي�
     dialog.querySelector('tr[tabindex]')?.focus();
   });
 }
+
+// شريط الأزرار الموحد لكل الشاشات: جديد، تعديل، حذف، حفظ، تراجع، بالترتيب نفسه دائماً.
+// actions: { new, edit, delete, save, cancel } وكل منها { run, title, key, disabled }. غير المتاح يظهر معطلاً مع سببه.
+const CRUD = [
+  ['new', 'جديد', 'M12 5v14M5 12h14'],
+  ['edit', 'تعديل', 'M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4'],
+  ['delete', 'حذف', 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13'],
+  ['save', 'حفظ', 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6'],
+  ['cancel', 'تراجع', 'M9 7L4 12l5 5M4 12h11a5 5 0 010 10h-2'],
+];
+export function crudToolbar(actions = {}) {
+  const buttons = {};
+  const el = h('div', { class: 'crud', role: 'toolbar', 'aria-label': 'عمليات الشاشة' });
+  for (const [name, label, path] of CRUD) {
+    const a = actions[name];
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p.setAttribute('d', path);
+    svg.append(p);
+    buttons[name] = h('button', {
+      class: `crud-btn crud-${name}`, type: 'button', disabled: !a || !!a.disabled,
+      title: a?.title || (a ? label : 'غير متاح في هذه الشاشة'), onclick: () => a?.run?.(),
+    }, svg, h('span', {}, label), a?.key ? h('kbd', {}, a.key) : null);
+    el.append(buttons[name]);
+  }
+  return {
+    el,
+    // يغيّر حالة زر بعد الإنشاء: toolbar.set('delete', { disabled: false, title: '...' })
+    set(name, { disabled, title }) {
+      if (disabled !== undefined) buttons[name].disabled = disabled;
+      if (title !== undefined) buttons[name].title = title;
+    },
+  };
+}

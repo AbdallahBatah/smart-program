@@ -1,5 +1,6 @@
 import { api, lookups, refreshLookups } from '../api.js';
-import { h, money, toast, confirmDialog, promptDialog, setChildren } from '../ui.js';
+import { h, money, toast, confirmDialog, promptDialog, setChildren, crudToolbar } from '../ui.js';
+import { takeEdit } from '../edit-bus.js';
 import { toFils, fromFils, suggestSalePrice, bonusEffectivePct } from '../pricing.js';
 import { calcPurchase, parseSaleQty } from '../docs-calc.js';
 import { itemPicker } from '../item-picker.js';
@@ -17,13 +18,21 @@ export async function purchasesPage(view) {
       h('div', { class: 'page-head' },
         h('h1', {}, 'المشتريات'),
         h('div', { class: 'spacer' }),
-        h('button', { class: 'btn', onclick: () => showEditor('stock_in') }, 'سند إدخال', h('kbd', {}, 'F3')),
-        h('button', { class: 'btn primary', onclick: () => showEditor('purchase') }, 'فاتورة مشتريات', h('kbd', {}, 'F2'))));
+        h('button', { class: 'btn', onclick: () => showEditor('stock_in') }, 'سند إدخال', h('kbd', {}, 'F3'))),
+      h('div', { class: 'crud-bar' },
+        crudToolbar({
+          new: { title: 'فاتورة مشتريات جديدة', key: 'F2', run: () => showEditor('purchase') },
+          edit: { disabled: true, title: 'افتح فاتورة من القائمة ثم اضغط «تعديل»' },
+          delete: { disabled: true, title: 'افتح فاتورة من القائمة ثم اضغط «حذف»' },
+        }).el,
+        h('span', { class: 'muted' }, 'اضغط على أي فاتورة لفتحها، ومنها التعديل والحذف والطباعة.')));
     documentList(view, { types: [['purchase', 'فاتورة مشتريات'], ['stock_in', 'سند إدخال']] });
   }
 
-  function showEditor(initialType) {
-    let type = initialType;
+  // editDoc: مستند محفوظ يُحمَّل للتعديل ويحتفظ برقمه عند الحفظ.
+  async function showEditor(initialType, editDoc = null) {
+    cleanupEditor?.();
+    let type = editDoc ? editDoc.type : initialType;
     let lines = [];
     const roundStep = lookups.settings.price_round_fils || 10;
 
@@ -81,7 +90,7 @@ export async function purchasesPage(view) {
         h('div', { class: 'field w3' }, h('div', { class: 'label' }, 'خصم السطور'),
           seg([['bonus', 'بونص'], ['plain', 'عادي']], () => lineKind, (v) => { lineKind = v; lines.forEach((l) => (l.kind = v)); recalc(); })),
         fieldBox('ملاحظات', notes, 'w6'));
-      title.textContent = isPurchase ? 'فاتورة مشتريات جديدة' : 'سند إدخال جديد';
+      title.textContent = editDoc ? `تعديل ${editDoc.number}` : isPurchase ? 'فاتورة مشتريات جديدة' : 'سند إدخال جديد';
       taxNote.textContent = isPurchase ? '' : 'سند الإدخال غير ضريبي: لا تُحسب عليه ضريبة.';
     }
 
@@ -90,11 +99,11 @@ export async function purchasesPage(view) {
     const emptyRow = h('tr', {}, h('td', { colSpan: 9, class: 'muted', style: 'padding:22px 8px;text-align:center' }, 'امسح باركود المادة أو ابحث باسمها لإضافتها إلى الفاتورة.'));
     const picker = itemPicker({ placeholder: 'امسح الباركود أو اكتب اسم المادة ثم Enter', onPick: addLine });
 
-    function addLine(item) {
+    function addLine(item, preset = null) {
       const tax = lookups.taxes.find((t) => t.id === item.tax_id);
       const line = {
         item, tax, qty: '1', bonus: '', cost: item.cost_fils ? fromFils(item.cost_fils) : '', disc: '', kind: lineKind,
-        sale: fromFils(item.sale_fils), saleManual: false, expiry: '',
+        sale: fromFils(item.sale_fils), saleManual: false, expiry: '', ...(preset || {}),
       };
       const input = (value, cls, attrs = {}) => h('input', { type: 'text', inputMode: 'decimal', class: `num ltr ${cls}`, value, autocomplete: 'off', ...attrs });
       const qty = input(line.qty, 'w-qty', { 'aria-label': 'الكمية' });
@@ -102,7 +111,7 @@ export async function purchasesPage(view) {
       const cost = input(line.cost, 'w-money', { 'aria-label': 'سعر الشراء', placeholder: '0.000' });
       const disc = input(line.disc, 'w-pct', { 'aria-label': 'نسبة الخصم', placeholder: '0' });
       const sale = input(line.sale, 'w-money', { 'aria-label': 'سعر البيع' });
-      const expiry = h('input', { type: 'date', class: 'w-date', 'aria-label': 'تاريخ الانتهاء', disabled: !item.has_expiry });
+      const expiry = h('input', { type: 'date', class: 'w-date', 'aria-label': 'تاريخ الانتهاء', disabled: !item.has_expiry && !line.expiry, value: line.expiry });
       const total = h('td', { class: 'end num line-total' });
       const hint = h('div', { class: 'item-sub' });
       line.cells = { total, hint, sale };
@@ -130,7 +139,7 @@ export async function purchasesPage(view) {
       emptyRow.remove();
       tbody.append(line.row);
       recalc();
-      (line.cost ? qty : cost).select();
+      if (!preset) (line.cost ? qty : cost).select();
     }
 
     // الإجماليات
@@ -208,16 +217,18 @@ export async function purchasesPage(view) {
       saveBtn.disabled = true;
       try {
         const doc = await api.post('/api/purchases', {
-          type, supplier_id: sid, ref_no: refNo.value, doc_date: docDate.value, pay_mode: payMode, due_days: dueDays.value,
+          replace_id: editDoc?.id, type, supplier_id: sid, ref_no: refNo.value, doc_date: docDate.value, pay_mode: payMode, due_days: dueDays.value,
           stock_in_kind: stockInKind, notes: notes.value, discount: invoiceDiscount(),
           lines: lines.map((l) => ({
             item_id: l.item.id, qty: l.qty, bonus: l.bonus, cost_fils: toFils(l.cost) || 0, sale_fils: toFils(l.sale) || 0,
             expiry: l.expiry, discount_pct: Number(l.disc) || 0, discount_kind: l.kind,
           })),
         });
-        toast(`حُفظ السند ${doc.number}`);
+        toast(editDoc ? `عُدّل السند ${doc.number}` : `حُفظ السند ${doc.number}`);
         showList();
-        openDocument(doc.id, { saved: { title: `حُفظ السند ${doc.number}`, text: 'دخلت الكميات إلى المخزون. سجّل رقم السند على فاتورة المورد.' } });
+        openDocument(doc.id, { saved: editDoc
+          ? { title: `عُدّل السند ${doc.number}`, text: 'استُبدلت كميات السند القديمة بالجديدة في المخزون، واحتفظ السند برقمه.' }
+          : { title: `حُفظ السند ${doc.number}`, text: 'دخلت الكميات إلى المخزون. سجّل رقم السند على فاتورة المورد.' } });
       } catch (err) {
         showError(err.field, err.message);
       } finally {
@@ -227,10 +238,31 @@ export async function purchasesPage(view) {
 
     async function cancel() {
       if (lines.length) {
-        const ok = await confirmDialog({ title: 'إلغاء الفاتورة', message: 'ستفقد السطور التي أدخلتها ولم تُحفظ.', confirmLabel: 'إلغاء الفاتورة', danger: true });
-        if (!ok) return;
+        const ok = await confirmDialog({
+          title: editDoc ? 'إلغاء التعديل' : 'إلغاء الفاتورة',
+          message: editDoc ? `ستبقى الفاتورة ${editDoc.number} كما كانت قبل التعديل.` : 'ستفقد السطور التي أدخلتها ولم تُحفظ.',
+          confirmLabel: editDoc ? 'إلغاء التعديل' : 'إلغاء الفاتورة', danger: true,
+        });
+        if (!ok) return false;
       }
       showList();
+      toast(editDoc ? `أُلغي تعديل ${editDoc.number}.` : 'أُلغيت الفاتورة ولم يُحفظ شيء.', 'info');
+      return true;
+    }
+
+    async function removeSaved() {
+      const ok = await confirmDialog({
+        title: `حذف ${editDoc.type_label} ${editDoc.number}`, message: 'سيُعكس أثر المستند على المخزون ويُلغى، ورقمه لا يُعاد استخدامه.',
+        confirmLabel: 'حذف المستند', danger: true,
+      });
+      if (!ok) return;
+      try {
+        await api.del(`/api/documents/${editDoc.id}`);
+        toast(`حُذف ${editDoc.type_label} ${editDoc.number}`);
+        showList();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
     }
 
     function onKey(e) {
@@ -244,8 +276,17 @@ export async function purchasesPage(view) {
     const title = h('h1', {});
     tbody.append(emptyRow);
     setChildren(view, 
+      h('div', { class: 'crud-bar' },
+        crudToolbar({
+          new: { title: 'بدء فاتورة جديدة', run: async () => { if (!lines.length || (await cancel())) showEditor(type); } },
+          edit: { disabled: true, title: editDoc ? 'أنت تعدّل هذه الفاتورة الآن' : 'افتح فاتورة محفوظة من القائمة لتعديلها' },
+          delete: editDoc ? { title: 'حذف هذه الفاتورة المحفوظة', run: removeSaved } : { disabled: true, title: 'الفاتورة لم تُحفظ بعد. استخدم «تراجع» لإلغائها' },
+          save: { key: 'Ctrl+S', run: save },
+          cancel: { title: editDoc ? 'إلغاء التعديل' : 'إلغاء الفاتورة', run: cancel },
+        }).el,
+        editDoc ? h('span', { class: 'editing-note' }, `تعديل ${editDoc.type_label} ${editDoc.number}: عند الحفظ يحتفظ برقمه.`) : null),
       h('div', { class: 'page-head' }, title, h('div', { class: 'spacer' }),
-        h('div', { class: 'seg' },
+        editDoc ? null : h('div', { class: 'seg' },
           ...[['purchase', 'فاتورة مشتريات'], ['stock_in', 'سند إدخال']].map(([value, label]) =>
             h('button', { type: 'button', 'aria-pressed': String(type === value), onclick: (e) => {
               type = value;
@@ -264,6 +305,35 @@ export async function purchasesPage(view) {
       h('div', { class: 'doc-foot' },
         h('div', { style: 'display:flex;gap:8px' }, saveBtn, h('button', { class: 'btn', type: 'button', onclick: cancel }, 'تراجع')),
         totalsBox));
+    if (editDoc) {
+      // تحميل المستند المحفوظ في المحرر.
+      supplier.value = editDoc.supplier_name || '';
+      refNo.value = editDoc.ref_no || '';
+      docDate.value = editDoc.doc_date;
+      notes.value = editDoc.notes || '';
+      payMode = editDoc.pay_mode === 'credit' ? 'credit' : 'cash';
+      stockInKind = editDoc.stock_in_kind || 'purchase';
+      const d = editDoc.discount_json ? JSON.parse(editDoc.discount_json) : null;
+      if (d) {
+        discType.value = d.type === 'amount' ? 'amount' : `pct:${d.kind || 'bonus'}`;
+        discValue.value = d.type === 'amount' ? fromFils(d.value) : String(d.value);
+      }
+      try {
+        const items = await Promise.all(editDoc.lines.map((l) => api.get(`/api/items/${l.item_id}`)));
+        editDoc.lines.forEach((l, i) => {
+          const perBox = Math.max(1, items[i].strips_per_box) * Math.max(1, items[i].pills_per_strip);
+          const bonusBoxes = Math.floor(l.bonus_base / perBox);
+          const bonusUnits = l.bonus_base - bonusBoxes * perBox;
+          addLine(items[i], {
+            qty: l.qty_text, bonus: l.bonus_base ? (bonusUnits ? (bonusBoxes + bonusUnits / 1000).toFixed(3) : String(bonusBoxes)) : '',
+            cost: fromFils(l.price_fils), disc: l.discount_pct ? String(l.discount_pct) : '', kind: l.discount_kind || 'bonus',
+            sale: fromFils(l.sale_fils), saleManual: true, expiry: l.expiry || '',
+          });
+        });
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }
     drawHead();
     recalc();
     supplier.focus();
@@ -275,9 +345,17 @@ export async function purchasesPage(view) {
     else if (e.key === 'F3') { e.preventDefault(); showEditor('stock_in'); }
   }
   document.addEventListener('keydown', onKey);
+  // طلب تعديل قادم من عرض المستند.
+  const onEditRequest = () => {
+    const doc = takeEdit(['purchase', 'stock_in']);
+    if (doc) showEditor(doc.type, doc);
+  };
+  window.addEventListener('edit-document', onEditRequest);
   showList();
+  onEditRequest();
 
   return () => {
+    window.removeEventListener('edit-document', onEditRequest);
     document.removeEventListener('keydown', onKey);
     cleanupEditor?.();
     document.getElementById('drawer-root').replaceChildren();

@@ -1,5 +1,5 @@
 import { api, lookups, refreshLookups } from '../api.js';
-import { h, money, formatDate, toast, confirmDialog, promptDialog, debounce, setChildren } from '../ui.js';
+import { h, money, formatDate, toast, confirmDialog, promptDialog, debounce, setChildren, crudToolbar } from '../ui.js';
 import { toFils, fromFils, suggestSalePrice, suggestRetailPrices, marginPct } from '../pricing.js';
 import { editLot, openMovements } from './item-tools.js';
 
@@ -327,20 +327,24 @@ export async function openItemCard(itemId, { onSaved } = {}) {
   );
   if (!isNew) renderAlternatives(item.alternatives);
 
-  const saveBtn = h('button', { class: 'btn primary', type: 'button', onclick: save }, isNew ? 'حفظ المادة' : 'حفظ التعديلات', h('kbd', {}, 'Ctrl+S'));
+  const crud = crudToolbar({
+    new: { title: 'تعريف مادة جديدة', run: async () => { if (await close()) openItemCard(null, { onSaved }); } },
+    edit: { disabled: true, title: isNew ? 'املأ الحقول ثم احفظ' : 'الحقول قابلة للتعديل مباشرة: عدّل ثم اضغط «حفظ»' },
+    delete: isNew ? { disabled: true, title: 'المادة لم تُحفظ بعد' } : { title: 'حذف المادة. التي لها حركات تُوقف ولا تُحذف', run: remove },
+    save: { key: 'Ctrl+S', run: save },
+    cancel: { title: 'إغلاق البطاقة بدون حفظ', run: close },
+  });
+  const saveBtn = { set disabled(v) { crud.set('save', { disabled: v }); } };
   const drawer = h('div', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': isNew ? 'مادة جديدة' : 'بطاقة المادة' },
     h('div', { class: 'drawer-head' },
       h('h2', {}, isNew ? 'مادة جديدة' : 'بطاقة المادة'),
       isNew ? null : h('span', { class: 'code num' }, item.code),
       h('div', { class: 'spacer' }),
       h('button', { class: 'btn ghost', type: 'button', onclick: close, 'aria-label': 'إغلاق' }, 'إغلاق', h('kbd', {}, 'Esc'))),
-    body,
-    h('div', { class: 'drawer-foot' },
-      saveBtn,
-      h('button', { class: 'btn', type: 'button', onclick: close }, 'تراجع'),
-      isNew ? null : h('button', { class: 'btn', type: 'button', onclick: () => openMovements(item) }, 'حركة المادة'),
+    h('div', { class: 'doc-toolbar' }, crud.el,
       h('div', { class: 'spacer' }),
-      isNew ? null : h('button', { class: 'btn danger', type: 'button', onclick: remove }, 'حذف المادة')));
+      isNew ? null : h('button', { class: 'btn small', type: 'button', onclick: () => openMovements(item) }, 'حركة المادة')),
+    body);
   const scrim = h('div', { class: 'scrim', onclick: close });
 
   function markDirty() { dirty = true; }
@@ -436,9 +440,10 @@ export async function openItemCard(itemId, { onSaved } = {}) {
         title: 'تعديلات غير محفوظة', message: 'ستفقد التعديلات التي لم تُحفظ على هذه المادة.',
         confirmLabel: 'إغلاق بدون حفظ', danger: true,
       });
-      if (!ok) return;
+      if (!ok) return false;
     }
     destroy();
+    return true;
   }
 
   function onKey(e) {

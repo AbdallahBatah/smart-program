@@ -183,3 +183,69 @@ test('البيع: منع البيع بلا رصيد كافٍ، منع المنت
   assert.equal(db.prepare('SELECT qty_base FROM lots WHERE id = ?').get(good.id).qty_base, 1);
   await close();
 });
+
+test('حذف وتعديل المستندات: عكس المخزون، الاحتفاظ بالرقم، ومنع ما بيع منه', async () => {
+  const { db, call, item, close } = await start();
+  const it = await item({ name: 'AMOCLAN', cost_fils: 3730, sale_fils: 4890 });
+  const lotQty = () => db.prepare('SELECT COALESCE(SUM(qty_base), 0) AS q FROM lots WHERE item_id = ?').get(it.id).q;
+  const purchase = (await call('POST', '/api/purchases', {
+    type: 'purchase', supplier_id: 1, ref_no: 'E1', lines: [{ item_id: it.id, qty: '10', cost_fils: 3730, sale_fils: 4890, expiry: '2099-01-01' }],
+  })).body;
+  const lot = db.prepare('SELECT * FROM lots WHERE item_id = ?').get(it.id);
+
+  // تعديل فاتورة الشراء قبل البيع منها: نفس الرقم، كمية جديدة
+  const edited = await call('POST', '/api/purchases', {
+    replace_id: purchase.id, supplier_id: 1, ref_no: 'E1', lines: [{ item_id: it.id, qty: '8', cost_fils: 3730, sale_fils: 4890, expiry: '2099-01-01' }],
+  });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.number, 'PUR-000001');
+  assert.equal(lotQty(), 8);
+  assert.equal((await call('GET', '/api/documents?type=purchase')).body.total, 1);
+
+  const sale = (await call('POST', '/api/sales', { lines: [{ item_id: it.id, lot_id: lot.id, qty: '3' }] })).body;
+  assert.equal(lotQty(), 5);
+
+  // فاتورة الشراء بيع منها: لا تُحذف
+  const blocked = await call('DELETE', `/api/documents/${edited.body.id}`);
+  assert.equal(blocked.status, 400);
+  assert.match(blocked.body.error, /بيع أو أُخرج/);
+
+  // تعديل فاتورة البيع: من 3 إلى 5، يحتفظ برقمها ويعيد حساب الرصيد
+  const saleEdit = await call('POST', '/api/sales', { replace_id: sale.id, lines: [{ item_id: it.id, lot_id: lot.id, qty: '5' }] });
+  assert.equal(saleEdit.body.number, 'SAL-000001');
+  assert.equal(lotQty(), 3);
+  // أكثر من الرصيد بعد إعادة القديم: مرفوض، والفاتورة تبقى كما هي
+  const tooMany = await call('POST', '/api/sales', { replace_id: saleEdit.body.id, lines: [{ item_id: it.id, lot_id: lot.id, qty: '9' }] });
+  assert.equal(tooMany.status, 400);
+  assert.equal(lotQty(), 3);
+  assert.equal((await call('GET', `/api/documents/${saleEdit.body.id}`)).body.status, 'posted');
+
+  // حذف فاتورة البيع يعيد الرصيد، ثم تُحذف فاتورة الشراء
+  assert.equal((await call('DELETE', `/api/documents/${saleEdit.body.id}`)).status, 200);
+  assert.equal(lotQty(), 8);
+  assert.equal((await call('DELETE', `/api/documents/${edited.body.id}`)).status, 200);
+  assert.equal(lotQty(), 0);
+  assert.equal((await call('GET', '/api/documents')).body.total, 0);
+  // الرقم لا يُعاد استخدامه بعد الحذف
+  const next = await call('POST', '/api/purchases', { type: 'purchase', supplier_id: 1, ref_no: 'E1', lines: [{ item_id: it.id, qty: '1', cost_fils: 3730, sale_fils: 4890, expiry: '2099-01-01' }] });
+  assert.equal(next.body.number, 'PUR-000002');
+
+  const log = db.prepare("SELECT action FROM audit_log WHERE entity = 'documents' ORDER BY id").all().map((r) => r.action);
+  assert.ok(log.includes('replace') && log.includes('update') && log.includes('delete'));
+  await close();
+});
+
+test('فاتورة لها مرتجع لا تُحذف، ومستندات الأرشيف لا تُحذف', async () => {
+  const { db, call, item, close } = await start();
+  const it = await item({ name: 'X', cost_fils: 1000, sale_fils: 1500 });
+  await call('POST', '/api/purchases', { type: 'purchase', supplier_id: 1, ref_no: 'R1', lines: [{ item_id: it.id, qty: '4', cost_fils: 1000, sale_fils: 1500, expiry: '2099-01-01' }] });
+  const lot = db.prepare('SELECT * FROM lots WHERE item_id = ?').get(it.id);
+  const sale = (await call('POST', '/api/sales', { lines: [{ item_id: it.id, lot_id: lot.id, qty: '2' }] })).body;
+  await call('POST', '/api/sale-returns', { source_id: sale.id, lines: [{ source_line_id: sale.lines[0].id, qty: '1' }] });
+  assert.match((await call('DELETE', `/api/documents/${sale.id}`)).body.error, /مرتجع/);
+
+  db.prepare("INSERT INTO documents (type, number, seq, doc_date, pay_mode, legacy) VALUES ('sale', 'SAL-OLD1', 0, '2026-01-01', 'cash', 1)").run();
+  const legacy = db.prepare("SELECT id FROM documents WHERE number = 'SAL-OLD1'").get();
+  assert.match((await call('DELETE', `/api/documents/${legacy.id}`)).body.error, /الأرشيف/);
+  await close();
+});

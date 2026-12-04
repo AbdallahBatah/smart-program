@@ -1,9 +1,10 @@
 import { api } from '../api.js';
-import { h, money, formatDate, toast, setChildren } from '../ui.js';
+import { h, money, formatDate, toast, setChildren, crudToolbar, confirmDialog } from '../ui.js';
+import { takeEdit } from '../edit-bus.js';
 import { toFils, fromFils } from '../pricing.js';
 import { calcSale, parseSaleQty } from '../docs-calc.js';
 import { itemPicker } from '../item-picker.js';
-import { PAY_LABEL, openDocument } from './documents.js';
+import { PAY_LABEL, openDocument, documentsChanged } from './documents.js';
 import { printDocument } from '../print.js';
 import { openPriceCheck } from './item-tools.js';
 
@@ -99,7 +100,7 @@ export async function salesPage(view) {
       setChildren(tableWrap,
         lastSaved ? h('div', { class: 'saved-card', role: 'status' },
           h('div', { class: 'check big', 'aria-hidden': 'true' }, '✓'),
-          h('h2', {}, 'حُفظت الفاتورة ', h('span', { class: 'num' }, lastSaved.doc.number)),
+          h('h2', {}, lastSaved.edited ? 'عُدّلت الفاتورة ' : 'حُفظت الفاتورة ', h('span', { class: 'num' }, lastSaved.doc.number)),
           h('div', { class: 'saved-facts' },
             h('div', {}, h('small', {}, 'المبلغ'), h('b', { class: 'num' }, money(lastSaved.doc.total_fils))),
             h('div', {}, h('small', {}, 'الدفع'), h('b', {}, lastSaved.doc.payments.map((p) => PAY_LABEL[p.method]).join(' + '))),
@@ -155,6 +156,11 @@ export async function salesPage(view) {
 
   function draw() {
     const t = tab();
+    crud.set('delete', t.editDoc
+      ? { disabled: false, title: `حذف الفاتورة المحفوظة ${t.editDoc.number}` }
+      : { disabled: true, title: 'الفاتورة لم تُحفظ بعد. استخدم «تراجع» لإلغائها، أو افتح فاتورة محفوظة لحذفها' });
+    editingNote.hidden = !t.editDoc;
+    editingNote.textContent = t.editDoc ? `تعديل الفاتورة ${t.editDoc.number}: عند الحفظ تحتفظ برقمها.` : '';
     discType.value = t.discountType;
     discValue.value = t.discountValue;
     party.value = t.party;
@@ -259,12 +265,14 @@ export async function salesPage(view) {
     }
     try {
       const doc = await api.post('/api/sales', {
-        party_name: t.party, discount: discount(), payments,
+        replace_id: t.editDoc?.id, party_name: t.party, discount: discount(), payments,
         lines: t.lines.map((l) => ({ item_id: l.item.id, lot_id: l.lot.id, qty: l.qty, unit: l.unit, discount_pct: Number(l.disc) || 0 })),
       });
       const got = toFils(t.received);
       lastSaved = { doc, change: got > doc.total_fils && payments.some((p) => p.method === 'cash') ? got - doc.total_fils : 0 };
-      toast(`حُفظت الفاتورة ${doc.number} بقيمة ${money(doc.total_fils)}`);
+      toast(t.editDoc ? `عُدّلت الفاتورة ${doc.number} وأصبحت قيمتها ${money(doc.total_fils)}` : `حُفظت الفاتورة ${doc.number} بقيمة ${money(doc.total_fils)}`);
+      lastSaved.edited = !!t.editDoc;
+      documentsChanged();
       for (const name of doc.controlled_items || []) toast(`«${name}» دواء مراقب: سجّل بيانات الوصفة.`, 'warning');
       tabs.splice(activeTab, 1);
       if (!tabs.length) tabs.push(newTab());
@@ -312,6 +320,76 @@ export async function salesPage(view) {
     });
   }
 
+  // يحمّل فاتورة محفوظة في فاتورة مفتوحة جديدة لتعديلها. عند الحفظ تحتفظ برقمها.
+  async function loadForEdit(doc) {
+    try {
+      const items = await Promise.all(doc.lines.map((l) => api.get(`/api/items/${l.item_id}`)));
+      const t = newTab();
+      t.name = `تعديل ${doc.number}`;
+      t.editDoc = doc;
+      t.party = doc.party_name || '';
+      const d = doc.discount_json ? JSON.parse(doc.discount_json) : null;
+      if (d) {
+        t.discountType = d.type;
+        t.discountValue = d.type === 'pct' ? String(d.value) : fromFils(d.value);
+      }
+      t.lines = doc.lines.map((l, i) => ({
+        item: items[i],
+        // التشغيلة الأصلية حتى لو أصبح رصيدها صفراً: التعديل يعيد كمية الفاتورة إليها أولاً.
+        lot: items[i].lots.find((x) => x.id === l.lot_id) || { id: l.lot_id, expiry: l.expiry, sale_fils: l.price_fils, qty_text: '0' },
+        qty: l.qty_text, unit: l.unit, disc: l.discount_pct ? String(l.discount_pct) : '',
+      }));
+      tabs.push(t);
+      activeTab = tabs.length - 1;
+      draw();
+      toast(`حُمّلت الفاتورة ${doc.number} للتعديل. اضغط طريقة الدفع لحفظ التعديل.`, 'info');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  // تراجع: يلغي الفاتورة الحالية غير المحفوظة، أو يلغي التعديل ويبقي الفاتورة المحفوظة كما هي.
+  async function cancelCurrent() {
+    const t = tab();
+    if (!t.lines.length && !t.editDoc) return toast('الفاتورة فارغة، لا شيء للتراجع عنه.', 'info');
+    const ok = await confirmDialog({
+      title: t.editDoc ? 'إلغاء التعديل' : 'إلغاء الفاتورة',
+      message: t.editDoc ? `ستبقى الفاتورة ${t.editDoc.number} كما كانت قبل التعديل.` : `ستُحذف ${t.lines.length} مادة من الفاتورة ولن يُحفظ شيء.`,
+      confirmLabel: t.editDoc ? 'إلغاء التعديل' : 'إلغاء الفاتورة', danger: true,
+    });
+    if (!ok) return;
+    tabs.splice(activeTab, 1, newTab());
+    draw();
+    toast(t.editDoc ? `أُلغي تعديل ${t.editDoc.number}.` : 'أُلغيت الفاتورة ولم يُحفظ شيء.', 'info');
+  }
+
+  async function deleteEdited() {
+    const doc = tab().editDoc;
+    const ok = await confirmDialog({
+      title: `حذف الفاتورة ${doc.number}`, message: 'ستُعاد كمياتها إلى المخزون وتُلغى، ورقمها لا يُعاد استخدامه.', confirmLabel: 'حذف الفاتورة', danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.del(`/api/documents/${doc.id}`);
+      tabs.splice(activeTab, 1, newTab());
+      draw();
+      loadToday();
+      documentsChanged();
+      toast(`حُذفت الفاتورة ${doc.number}`);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  const crud = crudToolbar({
+    new: { title: 'فاتورة جديدة لزبون آخر', key: 'Alt+N', run: () => openTab() },
+    edit: { title: 'فتح آخر فاتورة محفوظة: تنقّل بالأسهم ثم اضغط «تعديل»', run: () => openLastSale() },
+    delete: { disabled: true, run: () => deleteEdited() },
+    save: { title: 'حفظ الفاتورة نقداً. لطريقة دفع أخرى استخدم أزرار الدفع', key: 'F9', run: () => pay('cash') },
+    cancel: { title: 'إلغاء الفاتورة الحالية أو إلغاء التعديل', run: () => cancelCurrent() },
+  });
+  const editingNote = h('span', { class: 'editing-note', hidden: true });
+
   // يفتح آخر فاتورة بيع محفوظة، ومنها التنقل بالأسهم بين الفواتير.
   async function openLastSale() {
     try {
@@ -357,6 +435,7 @@ export async function salesPage(view) {
     h('div', { class: 'page-head' }, h('h1', {}, 'البيع'), h('div', { class: 'spacer' }), todayBox,
       h('button', { class: 'btn small', title: 'عرض السعر والرصيد والبدائل بلا إنشاء فاتورة', onclick: openPriceCheck }, 'فحص سعر', h('kbd', {}, 'F7')),
       h('button', { class: 'btn small', title: 'عرض آخر فاتورة بيع والتنقل بين الفواتير بالأسهم', onclick: openLastSale }, 'آخر فاتورة')),
+    h('div', { class: 'crud-bar' }, crud.el, editingNote),
     tabBar,
     h('div', { class: 'pos' },
       h('div', {}, h('div', { style: 'margin-bottom:10px' }, picker.el), tableWrap),
@@ -374,7 +453,18 @@ export async function salesPage(view) {
           h('button', { class: 'btn', onclick: () => pay('credit') }, 'ذمم'),
           h('button', { class: 'btn', onclick: () => pay('split') }, 'تقسيم الدفع')))));
 
+  // طلب تعديل قادم من عرض المستند.
+  const onEditRequest = () => {
+    const doc = takeEdit(['sale']);
+    if (doc) loadForEdit(doc);
+  };
+  window.addEventListener('edit-document', onEditRequest);
+
   draw();
   loadToday();
-  return () => document.removeEventListener('keydown', onKey);
+  onEditRequest();
+  return () => {
+    window.removeEventListener('edit-document', onEditRequest);
+    document.removeEventListener('keydown', onKey);
+  };
 }

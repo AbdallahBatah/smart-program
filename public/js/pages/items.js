@@ -1,5 +1,5 @@
 import { api, lookups } from '../api.js';
-import { h, money, formatDate, toast, debounce, setChildren } from '../ui.js';
+import { h, money, formatDate, toast, debounce, setChildren, crudToolbar } from '../ui.js';
 import { openItemCard, closeItemCard } from './item-card.js';
 
 const PAGE = 50;
@@ -38,6 +38,13 @@ export async function itemsPage(view) {
       h('h1', {}, 'المواد'),
       h('div', { class: 'spacer' }),
       h('button', { class: 'btn primary', onclick: newItem }, 'مادة جديدة', h('kbd', {}, 'F2'))),
+    h('div', { class: 'crud-bar' },
+      crudToolbar({
+        new: { title: 'تعريف مادة جديدة', key: 'F2', run: newItem },
+        edit: { disabled: true, title: 'اضغط على مادة لفتح بطاقتها وتعديلها' },
+        delete: { disabled: true, title: 'افتح بطاقة المادة ثم اضغط «حذف»' },
+      }).el,
+      h('span', { class: 'muted' }, 'اضغط على أي مادة لفتح بطاقتها.')),
     counters,
     h('div', { class: 'toolbar' },
       h('div', { class: 'search' }, search, h('kbd', {}, '/')),

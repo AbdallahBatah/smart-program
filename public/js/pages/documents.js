@@ -1,5 +1,6 @@
 import { api } from '../api.js';
-import { h, money, formatDate, toast, debounce, setChildren, promptDialog } from '../ui.js';
+import { h, money, formatDate, toast, debounce, setChildren, promptDialog, confirmDialog, crudToolbar } from '../ui.js';
+import { requestEdit } from '../edit-bus.js';
 import { printDocument } from '../print.js';
 
 export const PAY_LABEL = { cash: 'نقدي', card: 'بطاقة', cliq: 'CLIQ', wallet: 'محفظة', credit: 'ذمم', split: 'مقسّم', loan: 'إعارة', none: '—' };
@@ -8,7 +9,13 @@ const REASON_LABEL = {
   expired: 'منتهي الصلاحية', damaged: 'تالف أو مكسور', recalled: 'مسحوب من السوق', other: 'سبب آخر',
 };
 const UNIT_LABEL = { strip: 'شريط', pill: 'حبة' };
+const EDITABLE = ['sale', 'purchase', 'stock_in'];
+const NEW_ROUTE = { sale: 'sales', purchase: 'purchases', stock_in: 'purchases', sale_return: 'returns', purchase_return: 'returns', stock_out: 'returns', dispose: 'returns' };
 const PAGE = 50;
+
+// القائمة الظاهرة حالياً تُعاد تحميلها عند حذف مستند أو تعديله.
+let reloadVisibleList = null;
+export const documentsChanged = () => reloadVisibleList?.();
 
 // عرض مستند للقراءة في لوحة جانبية، مع التنقل بين مستندات النوع نفسه والطباعة.
 // saved: رسالة تأكيد خضراء تظهر أعلى المستند بعد حفظه مباشرة.
@@ -48,6 +55,24 @@ export async function openDocument(id, { saved = null } = {}) {
     });
     if (found) go(found.id);
   }
+  async function remove() {
+    const ok = await confirmDialog({
+      title: `حذف ${doc.type_label} ${doc.number}`,
+      message: 'سيُعكس أثر المستند على المخزون ويُلغى. رقمه لا يُعاد استخدامه، والحذف يُسجَّل في سجل التعديلات.',
+      confirmLabel: 'حذف المستند', danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.del(`/api/documents/${doc.id}`);
+      toast(`حُذف ${doc.type_label} ${doc.number}`);
+      documentsChanged();
+      const next = nav.prev_id || nav.next_id;
+      if (next) go(next);
+      else close();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
   const arrow = (label, title, target) => h('button', {
     class: 'btn small', type: 'button', title, 'aria-label': title, disabled: !target || target === doc.id, onclick: () => go(target),
   }, label);
@@ -59,7 +84,16 @@ export async function openDocument(id, { saved = null } = {}) {
       h('div', { class: 'spacer' }),
       h('button', { class: 'btn ghost', onclick: close }, 'إغلاق', h('kbd', {}, 'Esc'))),
     h('div', { class: 'doc-toolbar' },
-      h('button', { class: 'btn small', type: 'button', title: 'فاتورة جديدة من هذا النوع', onclick: () => { close(); location.hash = isSale ? 'sales' : 'purchases'; } }, 'جديد'),
+      crudToolbar({
+        new: { title: 'مستند جديد من هذا النوع', run: () => { close(); location.hash = NEW_ROUTE[doc.type]; } },
+        edit: {
+          disabled: !!doc.legacy || !EDITABLE.includes(doc.type),
+          title: doc.legacy ? 'مستندات الأرشيف للعرض فقط' : EDITABLE.includes(doc.type) ? 'فتح المستند في شاشته للتعديل، ويحتفظ برقمه' : 'هذا النوع لا يُعدَّل: احذفه وأدخله من جديد',
+          run: () => { close(); requestEdit(doc); },
+        },
+        delete: { disabled: !!doc.legacy, title: doc.legacy ? 'مستندات الأرشيف للعرض فقط' : 'حذف المستند وعكس أثره على المخزون', run: remove },
+      }).el,
+      h('span', { class: 'sep' }),
       h('button', { class: 'btn small', type: 'button', title: 'فتح مستند برقمه', onclick: findByNumber }, 'بحث'),
       h('button', { class: 'btn small', type: 'button', title: 'كشف الفواتير', onclick: () => { close(); location.hash = 'invoices'; } }, 'القائمة'),
       h('span', { class: 'sep' }),
@@ -174,6 +208,7 @@ export function documentList(container, { types }) {
   to.addEventListener('change', () => { state.to = to.value; change(); });
   typeSelect?.addEventListener('change', () => { state.type = typeSelect.value; change(); });
   load();
+  reloadVisibleList = load;
   return load;
 }
 

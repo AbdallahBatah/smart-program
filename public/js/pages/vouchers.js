@@ -1,5 +1,5 @@
 import { api, lookups, refreshLookups } from '../api.js';
-import { h, money, formatDate, toast, setChildren, promptDialog, chooseOption } from '../ui.js';
+import { h, money, formatDate, toast, setChildren, promptDialog, chooseOption, crudToolbar } from '../ui.js';
 import { parseSaleQty } from '../docs-calc.js';
 import { itemPicker } from '../item-picker.js';
 import { openDocument, PAY_LABEL } from './documents.js';
@@ -31,7 +31,15 @@ export async function vouchersPage(view) {
 
   const body = h('div');
   const tabs = h('div', { class: 'seg', role: 'group', 'aria-label': 'نوع السند' });
-  view.append(h('div', { class: 'page-head' }, h('h1', {}, 'المرتجعات والسندات'), h('div', { class: 'spacer' }), tabs), body);
+  const crud = crudToolbar({
+    new: { title: 'سند جديد من النوع المختار', run: () => { draw(); toast('بدأ سند جديد.', 'info'); } },
+    edit: { disabled: true, title: 'المرتجعات والسندات لا تُعدَّل: احذف السند من كشف الفواتير وأدخله من جديد' },
+    delete: { disabled: true, title: 'افتح السند المحفوظ من كشف الفواتير ثم اضغط «حذف»' },
+    save: { key: 'Ctrl+S', run: () => saveCurrent?.() },
+    cancel: { title: 'إلغاء ما أُدخل والبدء من جديد', run: () => { draw(); toast('أُلغي ما أُدخل ولم يُحفظ شيء.', 'info'); } },
+  });
+  view.append(h('div', { class: 'page-head' }, h('h1', {}, 'المرتجعات والسندات'), h('div', { class: 'spacer' }), tabs),
+    h('div', { class: 'crud-bar' }, crud.el), body);
 
   function drawTabs() {
     setChildren(tabs, ...TYPES.map(([value, label]) =>

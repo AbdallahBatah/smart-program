@@ -62,12 +62,60 @@ export function loadDocument(db, id) {
   };
 }
 
+// يعكس أثر المستند على المخزون تمهيداً لحذفه أو تعديله. يرفض إن لم يعد العكس ممكناً.
+export function reverseDocument(db, doc) {
+  if (doc.legacy) throw bad('مستندات الأرشيف منقولة من البرنامج القديم للعرض فقط، ولا تُعدَّل ولا تُحذف.');
+  if (doc.status !== 'posted') throw bad('المستند محذوف مسبقاً.');
+  const lines = db.prepare('SELECT l.*, i.name AS item_name FROM document_lines l JOIN items i ON i.id = l.item_id WHERE l.document_id = ?').all(doc.id);
+  if (doc.type === 'sale') {
+    const ret = db.prepare("SELECT number FROM documents WHERE source_document_id = ? AND status = 'posted'").get(doc.id);
+    if (ret) throw bad(`للفاتورة مرتجع (${ret.number}). احذف المرتجع أولاً.`);
+  }
+  // الداخل إلى المخزون يُسحب منه عند العكس، والخارج يُعاد إليه.
+  const wasIncoming = ['purchase', 'stock_in', 'sale_return'].includes(doc.type);
+  const perLot = new Map();
+  for (const l of lines) {
+    if (!l.lot_id) continue;
+    const entry = perLot.get(l.lot_id) || { qty: 0, name: l.item_name };
+    entry.qty += l.qty_base + l.bonus_base;
+    perLot.set(l.lot_id, entry);
+  }
+  for (const [lotId, { qty, name }] of perLot) {
+    if (wasIncoming) {
+      const lot = db.prepare('SELECT qty_base FROM lots WHERE id = ?').get(lotId);
+      if (!lot || lot.qty_base < qty) {
+        throw bad(doc.type === 'sale_return'
+          ? `الكمية المرتجعة من «${name}» بيعت مجدداً، فلا يمكن حذف المرتجع.`
+          : `بيع أو أُخرج من «${name}» بعد إدخالها بهذا السند، فلا يمكن حذفه أو تعديله.`);
+      }
+      db.prepare('UPDATE lots SET qty_base = qty_base - ? WHERE id = ?').run(qty, lotId);
+    } else {
+      db.prepare('UPDATE lots SET qty_base = qty_base + ? WHERE id = ?').run(qty, lotId);
+    }
+  }
+}
+
+// عند تعديل مستند: يُعكس القديم ويُلغى، ويأخذ الجديد رقمه وتسلسله.
+function retire(db, old, user) {
+  reverseDocument(db, old);
+  db.prepare("UPDATE documents SET status = 'void', number = number || '~' || id WHERE id = ?").run(old.id);
+  audit(db, { user, entity: 'documents', entityId: old.id, action: 'replace', before: { number: old.number, total_fils: old.total_fils } });
+  return { seq: old.seq, number: old.number };
+}
+
+function replaceTarget(db, body, types) {
+  if (!body.replace_id) return null;
+  const old = db.prepare('SELECT * FROM documents WHERE id = ?').get(Number(body.replace_id));
+  if (!old || !types.includes(old.type)) throw notFound('المستند المطلوب تعديله غير موجود');
+  return old;
+}
+
 export function registerDocuments(router, db) {
   // ---------- المشتريات وسندات الإدخال ----------
   router.post('/api/purchases', async ({ req }) => {
     const body = await readJson(req);
-    const type = body.type === 'stock_in' ? 'stock_in' : 'purchase';
-    const label = TYPE_LABEL[type];
+    const replace = replaceTarget(db, body, ['purchase', 'stock_in']);
+    const type = replace ? replace.type : body.type === 'stock_in' ? 'stock_in' : 'purchase';
 
     const supplierId = body.supplier_id ? Number(body.supplier_id) : null;
     if (supplierId && !db.prepare('SELECT 1 FROM suppliers WHERE id = ?').get(supplierId)) throw bad('المورد غير موجود', 'supplier_id');
@@ -134,6 +182,7 @@ export function registerDocuments(router, db) {
     });
 
     const id = tx(db, () => {
+      const reused = replace ? retire(db, replace, body.user_name) : null;
       // رقم فاتورة المورد لا يتكرر لنفس المورد.
       if (type === 'purchase') {
         const dup = db
@@ -141,7 +190,7 @@ export function registerDocuments(router, db) {
           .get(supplierId, refNo);
         if (dup) throw bad(`رقم الفاتورة ${refNo} مسجّل لهذا المورد في السند ${dup.number}`, 'ref_no');
       }
-      const { seq, number } = nextNumber(db, type);
+      const { seq, number } = reused ?? nextNumber(db, type);
       const { lastInsertRowid } = db
         .prepare(
           `INSERT INTO documents (type, number, seq, doc_date, supplier_id, ref_no, pay_mode, due_date, stock_in_kind,
@@ -185,7 +234,7 @@ export function registerDocuments(router, db) {
         db.prepare("UPDATE items SET cost_fils = ?, sale_fils = ?, updated_at = datetime('now') WHERE id = ?").run(l.cost, l.sale, l.item.id);
         if (supplierId && !l.item.supplier_id) db.prepare('UPDATE items SET supplier_id = ? WHERE id = ?').run(supplierId, l.item.id);
       });
-      audit(db, { user: body.user_name, entity: 'documents', entityId: docId, action: 'create', after: { type, number, total_fils: calc.total_fils, lines: lines.length } });
+      audit(db, { user: body.user_name, entity: 'documents', entityId: docId, action: reused ? 'update' : 'create', after: { type, number, total_fils: calc.total_fils, lines: lines.length } });
       return docId;
     });
     return loadDocument(db, id);
@@ -196,6 +245,7 @@ export function registerDocuments(router, db) {
     const body = await readJson(req);
     if (!Array.isArray(body.lines) || !body.lines.length) throw bad('الفاتورة فارغة. أضف مادة أولاً.');
     const now = today();
+    const replace = replaceTarget(db, body, ['sale']);
 
     const lines = body.lines.map((raw, index) => {
       const n = index + 1;
@@ -267,6 +317,8 @@ export function registerDocuments(router, db) {
     if (payments.some((p) => p.method === 'credit') && !partyName) throw bad('البيع بالذمم يحتاج اسم الحساب', 'party_name');
 
     const id = tx(db, () => {
+      // عند التعديل يُعاد رصيد الفاتورة القديمة أولاً، ثم يُتحقق من الرصيد للكميات الجديدة.
+      const reused = replace ? retire(db, replace, body.user_name) : null;
       // التحقق من الرصيد داخل المعاملة: مجموع الكمية المطلوبة من كل تشغيلة.
       const wanted = new Map();
       for (const l of lines) wanted.set(l.lot.id, (wanted.get(l.lot.id) || 0) + l.qtyBase);
@@ -277,7 +329,7 @@ export function registerDocuments(router, db) {
           throw bad(`رصيد «${lot.name}» في هذه التشغيلة ${stockText(lot.qty_base, line.perBox)} لا يكفي`);
         }
       }
-      const { seq, number } = nextNumber(db, 'sale');
+      const { seq, number } = reused ?? nextNumber(db, 'sale');
       const costs = lines.map((l) => Math.round((l.lot.cost_fils * l.qtyBase) / l.perBox));
       const { lastInsertRowid } = db
         .prepare(
@@ -286,7 +338,7 @@ export function registerDocuments(router, db) {
            VALUES ('sale', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
-          number, seq, now, partyName, payments.length > 1 ? 'split' : payments[0]?.method ?? 'cash',
+          number, seq, replace ? replace.doc_date : now, partyName, payments.length > 1 ? 'split' : payments[0]?.method ?? 'cash',
           calc.gross_fils, calc.line_discount_fils, calc.invoice_discount_fils, calc.total_fils - calc.tax_fils, calc.tax_fils, calc.total_fils,
           costs.reduce((s, c) => s + c, 0), discount ? JSON.stringify(discount) : null, String(body.notes ?? '').trim() || null, body.user_name || null
         );
@@ -306,7 +358,7 @@ export function registerDocuments(router, db) {
       });
       const insertPayment = db.prepare('INSERT INTO document_payments (document_id, method, amount_fils) VALUES (?, ?, ?)');
       for (const p of payments) insertPayment.run(docId, p.method, p.amount_fils);
-      audit(db, { user: body.user_name, entity: 'documents', entityId: docId, action: 'create', after: { type: 'sale', number, total_fils: calc.total_fils, lines: lines.length } });
+      audit(db, { user: body.user_name, entity: 'documents', entityId: docId, action: reused ? 'update' : 'create', after: { type: 'sale', number, total_fils: calc.total_fils, lines: lines.length } });
       return docId;
     });
     const doc = loadDocument(db, id);
@@ -363,6 +415,19 @@ export function registerDocuments(router, db) {
   });
 
   router.get('/api/documents/:id', ({ params }) => loadDocument(db, intParam(params.id)));
+
+  // حذف مستند: يُعكس أثره على المخزون ويبقى في السجل ملغى، ورقمه لا يُعاد استخدامه.
+  router.delete('/api/documents/:id', ({ params }) => {
+    const id = intParam(params.id);
+    const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(id);
+    if (!doc) throw notFound('المستند غير موجود');
+    tx(db, () => {
+      reverseDocument(db, doc);
+      db.prepare("UPDATE documents SET status = 'void' WHERE id = ?").run(id);
+      audit(db, { entity: 'documents', entityId: id, action: 'delete', before: { type: doc.type, number: doc.number, total_fils: doc.total_fils } });
+    });
+    return { ok: true, number: doc.number, type_label: TYPE_LABEL[doc.type] };
+  });
 
   // تنبيهات النظام: المنتهي، قريب الانتهاء، حد الطلب، واستحقاقات الموردين.
   router.get('/api/alerts', () => {

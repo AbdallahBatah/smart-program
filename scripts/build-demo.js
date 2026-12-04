@@ -13,7 +13,7 @@ const read = (p) => readFileSync(join(root, p), 'utf8');
 // [المسار الفعلي، المسار الذي تستورده به بقية الملفات]
 const modules = [
   ['public/js/pricing.js'], ['public/js/docs-calc.js'], ['public/js/ui.js'],
-  ['scripts/demo-api.js', 'public/js/api.js'], ['public/js/print.js'], ['public/js/help.js'],
+  ['scripts/demo-api.js', 'public/js/api.js'], ['public/js/print.js'], ['public/js/help.js'], ['public/js/edit-bus.js'],
   ['public/js/item-picker.js'], ['public/js/pages/documents.js'], ['public/js/pages/item-tools.js'],
   ['public/js/pages/item-card.js'], ['public/js/pages/items.js'], ['public/js/pages/definitions.js'],
   ['public/js/pages/purchases.js'], ['public/js/pages/vouchers.js'], ['public/js/pages/sales.js'], ['public/js/app.js'],

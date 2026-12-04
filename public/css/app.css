@@ -379,3 +379,21 @@ dialog.print-preview { width: min(860px, 96vw); }
 /* فحص السعر */
 .price-card { background: var(--green-soft); border: 1px solid #a9d3c0; border-radius: var(--radius); padding: 12px 14px; }
 .price-big { font-size: 38px; font-weight: 700; color: var(--green); line-height: 1.2; }
+
+/* شريط الأزرار الموحد: جديد، تعديل، حذف، حفظ، تراجع */
+.crud { display: inline-flex; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); overflow: hidden; }
+.crud-btn { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.crud-btn + .crud-btn { border-inline-start: 1px solid var(--line); }
+.crud-btn svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.crud-btn:hover:not(:disabled) { background: var(--paper); }
+.crud-btn:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; }
+.crud-btn:disabled { color: #a7b3b0; cursor: not-allowed; }
+.crud-new:not(:disabled) { color: var(--blue); }
+.crud-edit:not(:disabled) { color: var(--amber); }
+.crud-delete:not(:disabled) { color: var(--red); }
+.crud-save:not(:disabled) { color: #fff; background: var(--green); }
+.crud-save:hover:not(:disabled) { background: #095c42; }
+.crud-btn kbd { background: rgba(0,0,0,.08); color: inherit; }
+.crud-save:not(:disabled) kbd { background: rgba(255,255,255,.22); }
+.crud-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+.editing-note { background: var(--amber-soft); color: var(--amber); border: 1px solid #ecd9a8; border-radius: var(--radius); padding: 6px 12px; font-size: 13px; }
