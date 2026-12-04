@@ -104,3 +104,31 @@ export function summarize({ items, issues }) {
     stock_value_fils: Math.round(items.reduce((s, i) => s + (i.cost_fils * i.qty_base) / i.per_box, 0)),
   };
 }
+
+// يستخرج من «كشف فواتير مبيعات» التفصيلي ما لا يوجد في كشف المواد:
+// الاسم العلمي لكل مادة، وآخر سعر بيعت به وحدة التجزئة فعلاً (للكميات الأقل من علبة).
+export function mapSalesLines(rows) {
+  const headerIndex = rows.findIndex((r) => r && r.includes('رمز المادة') && r.includes('رقم الفاتورة'));
+  if (headerIndex < 0) throw new Error('لم أجد صف العناوين (رقم الفاتورة، رمز المادة) في كشف المبيعات');
+  const header = rows[headerIndex].map(text);
+  const at = (label) => header.indexOf(label);
+  const col = { code: at('رمز المادة'), sci: at('الاسم العلمي'), qty: at('الكمية'), total: at('المجموع') };
+  if (col.qty < 0 || col.total < 0) throw new Error('عمود الكمية أو المجموع غير موجود في كشف المبيعات');
+
+  const scientific = new Map();
+  const unitPrices = new Map();
+  let lines = 0;
+  for (const row of rows.slice(headerIndex + 1)) {
+    const code = text(row[col.code]);
+    if (!code) continue;
+    lines++;
+    const sci = col.sci >= 0 ? text(row[col.sci]) : '';
+    if (sci) scientific.set(code, sci);
+    const qty = Number(row[col.qty]) || 0;
+    const units = Math.round(qty * 1000);
+    const total = Number(row[col.total]) || 0;
+    // السطور مرتبة برقم الفاتورة، فآخر سطر هو آخر سعر.
+    if (qty > 0 && qty < 1 && units > 0 && total > 0) unitPrices.set(code, Math.round((total / units) * 1000));
+  }
+  return { lines, scientific, unitPrices };
+}

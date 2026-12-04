@@ -57,3 +57,29 @@ export function importItems(db, items, { user = 'استيراد' } = {}) {
   result.next_item_code = getSetting(db, 'next_item_code');
   return result;
 }
+
+// يكمّل المواد الموجودة من كشف المبيعات: يربط الاسم العلمي للمواد التي بلا اسم علمي،
+// ويضع سعر وحدة التجزئة الفعلي للمواد المنقولة التي سعر وحدتها محسوب تقديرياً.
+export function enrichFromSales(db, { scientific, unitPrices }, { user = 'استيراد' } = {}) {
+  const result = { scientific_names: 0, items_linked: 0, unit_prices: 0 };
+  tx(db, () => {
+    const findSci = db.prepare('SELECT id FROM scientific_names WHERE name = ?');
+    const addSci = db.prepare('INSERT INTO scientific_names (name) VALUES (?)');
+    const link = db.prepare('UPDATE items SET scientific_id = ? WHERE code = ? AND scientific_id IS NULL');
+    for (const [code, name] of scientific) {
+      if (!db.prepare('SELECT 1 FROM items WHERE code = ? AND scientific_id IS NULL').get(code)) continue;
+      let row = findSci.get(name);
+      if (!row) {
+        row = { id: Number(addSci.run(name).lastInsertRowid) };
+        result.scientific_names++;
+      }
+      result.items_linked += Number(link.run(row.id, code).changes);
+    }
+    const price = db.prepare(
+      'UPDATE items SET pill_fils = ? WHERE code = ? AND retail_unit_unknown = 1 AND pills_per_strip > 1 AND pill_fils IS NOT ?'
+    );
+    for (const [code, fils] of unitPrices) result.unit_prices += Number(price.run(fils, code, fils).changes);
+    audit(db, { user, entity: 'items', action: 'enrich', after: result });
+  });
+  return result;
+}

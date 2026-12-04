@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../server/db.js';
-import { mapSmartPharmacyRows, parseExpiry, splitQuantity, summarize } from '../server/import/smart-pharmacy.js';
-import { importItems } from '../server/import/apply.js';
+import { mapSmartPharmacyRows, mapSalesLines, parseExpiry, splitQuantity, summarize } from '../server/import/smart-pharmacy.js';
+import { importItems, enrichFromSales } from '../server/import/apply.js';
 
 const HEADER = ['الرمز', 'اسم المادة', 'الحد الادنى', 'سعر الشراء', 'الكلفة', 'سعر البيع', 'الضريبة', 'المتوفر', 'المجموع', 'المورد', 'المجموعة', 'الموقع', 'تاريخ الانتهاء'];
 const SHEET = [
@@ -53,4 +53,26 @@ test('الاستيراد: مواد ورصيد افتتاحي وفئات ضريب
   const again = importItems(db, items);
   assert.equal(again.inserted, 0);
   assert.equal(again.skipped.length, 4);
+});
+
+test('كشف المبيعات: الاسم العلمي وآخر سعر فعلي لوحدة التجزئة', () => {
+  const SALES = [
+    ['كشف فواتير مبيعات'],
+    ['رقم الفاتورة', 'تاريخ الفاتورة', 'اسم المريض', 'رمز المادة', 'اسم المادة', 'الاسم العلمي', 'تاريخ الانتهاء', 'الكمية', 'سعر البيع', 'المجموع'],
+    [1, '01/02/2026', null, '6251599008043', 'KLICK 100MG 25TAB', 'SILDENAFIL', '30/03/2028', 0.002, 25, 3],
+    [2, '02/02/2026', null, '6251599008043', 'KLICK 100MG 25TAB', 'SILDENAFIL', '30/03/2028', 0.001, 25, 1.75],
+    [3, '02/02/2026', null, '6251148140415', 'MOTILAT (10 MG) (30 TAB)', 'DOMPERIDONE', '28/02/2031', 1, 2.54, 2.54],
+  ];
+  const sales = mapSalesLines(SALES);
+  assert.equal(sales.unitPrices.get('6251599008043'), 1750); // آخر بيع بالوحدة
+  assert.equal(sales.unitPrices.has('6251148140415'), false); // بيعت علبة كاملة فقط
+
+  const db = openDb(':memory:');
+  importItems(db, mapSmartPharmacyRows(SHEET).items);
+  assert.deepEqual(enrichFromSales(db, sales), { scientific_names: 2, items_linked: 2, unit_prices: 1 });
+  const klick = db.prepare("SELECT i.pill_fils, s.name FROM items i JOIN scientific_names s ON s.id = i.scientific_id WHERE i.code = '6251599008043'").get();
+  assert.equal(klick.pill_fils, 1750);
+  assert.equal(klick.name, 'SILDENAFIL');
+  // إعادة التشغيل لا تغيّر شيئاً.
+  assert.deepEqual(enrichFromSales(db, sales), { scientific_names: 0, items_linked: 0, unit_prices: 0 });
 });
