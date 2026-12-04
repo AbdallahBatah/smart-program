@@ -1,5 +1,6 @@
 import { workerData } from 'node:worker_threads';
 import pg from 'pg';
+import { createPostgresConnection } from './connection.js';
 
 const { port, signal, connectionString, isolatedTest } = workerData;
 const state = new Int32Array(signal);
@@ -12,8 +13,10 @@ const numeric = (value) => {
 };
 pg.types.setTypeParser(20, numeric);
 pg.types.setTypeParser(1700, numeric);
-const client = new pg.Client({ connectionString, connectionTimeoutMillis: 10000, statement_timeout: 20000 });
-client.on('error', () => {}); // Query failures are returned without credentials or bind values.
+const client = createPostgresConnection(() => new pg.Client({
+  connectionString, connectionTimeoutMillis: 10000, statement_timeout: 20000,
+  keepAlive: true, keepAliveInitialDelayMillis: 10000,
+}), { reconnect: !isolatedTest });
 function reply(message) {
   port.postMessage(message);
   Atomics.store(state, 0, 1);
@@ -21,7 +24,6 @@ function reply(message) {
 }
 try {
   await client.connect();
-  await client.query("SET TIME ZONE 'UTC'");
   if (isolatedTest) {
     // TEMP tables disappear with this connection, never enter Publish's
     // persistent schema, and shadow real tables only in this test session.
@@ -44,7 +46,9 @@ try {
   }
   const columns = await client.query(`
     SELECT table_name FROM information_schema.columns
-    WHERE table_schema = 'public' AND column_name = 'id'
+    WHERE (table_schema = 'public'
+      OR table_schema = (SELECT nspname FROM pg_namespace WHERE oid = pg_my_temp_schema()))
+      AND column_name = 'id'
   `);
   const idTables = new Set(columns.rows.map((r) => r.table_name));
   const check = await client.query('SELECT max_discount_pct, edit_days FROM users LIMIT 0');
