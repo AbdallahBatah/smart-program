@@ -55,7 +55,7 @@ export async function callGemini({ system, messages, tools, maxTokens = 2000 }, 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) throw new HttpError(502, 'مفتاح Gemini غير صحيح أو لا يملك صلاحية استخدام النموذج. راجع GEMINI_API_KEY.');
-    if (res.status === 429) throw new HttpError(502, 'خدمة الذكاء الاصطناعي مشغولة الآن. حاول بعد قليل.');
+    if (res.status === 429) throw new HttpError(502, 'Gemini وصل إلى حد الاستخدام أو الحصة المتاحة. راجع الحصة في Google AI Studio أو حاول لاحقاً.');
     throw new HttpError(502, `خدمة Gemini أعادت خطأ: ${data?.error?.message || res.status}`);
   }
   return data;

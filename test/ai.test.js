@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../server/db.js';
 import { createApp } from '../server/index.js';
+import { callGemini } from '../server/ai.js';
 
 // نموذج وهمي: يعيد الردود المجهزة بالترتيب ويسجل ما أُرسل إليه.
 function fakeModel(replies) {
@@ -59,6 +60,16 @@ test('بلا مفتاح: خصائص الذكاء تعيد رسالة واضحة'
   assert.equal(r.status, 503);
   assert.match(r.body.error, /GEMINI_API_KEY/);
   await close();
+});
+
+test('Gemini: يوضح عند بلوغ حد الاستخدام أو الحصة', async () => {
+  await assert.rejects(
+    callGemini({ system: 'test', messages: [{ role: 'user', content: 'test' }] }, {
+      env: { GEMINI_API_KEY: 'test-key' },
+      fetchImpl: async () => ({ ok: false, status: 429, json: async () => ({ error: { status: 'RESOURCE_EXHAUSTED' } }) }),
+    }),
+    /حد الاستخدام أو الحصة/,
+  );
 });
 
 test('فحص التعارض: يرسل أسماء المواد فقط ويعيد النتيجة', async () => {
