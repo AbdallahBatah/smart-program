@@ -1,6 +1,7 @@
 // محرك التقارير: كل تقرير تعريف واحد (عنوان، فلاتر، أعمدة، استعلام)، والواجهة تعرضه وتطبعه وتصدّره.
 // أنواع الأعمدة: text، ltr، num (كمية)، money (فلس)، date، pct.
 import { notFound } from '../http.js';
+import { PAYABLES_SQL, RECEIVABLES_SQL } from './accounts.js';
 
 const iso = (d) => d.toISOString().slice(0, 10);
 const PER_BOX = '(MAX(1, i.strips_per_box) * MAX(1, i.pills_per_strip))';
@@ -157,6 +158,30 @@ export const REPORTS = {
     columns: [col('closed', 'وقت الإغلاق', 'ltr'), col('user_name', 'المستخدم'), col('expected_fils', 'المتوقع', 'money'), col('counted_fils', 'المعدود', 'money'), col('diff_fils', 'الفرق', 'money', true), col('notes', 'ملاحظات')],
     sql: `SELECT datetime(closed_at, 'localtime') AS closed, user_name, expected_fils, counted_fils, diff_fils, notes FROM shift_closes
           WHERE date(closed_at, 'localtime') BETWEEN :from AND :to ORDER BY id DESC`,
+  },
+  payables: {
+    group: 'الصندوق', title: 'ذمم الموردين (علينا)', hint: 'رصيد كل مورد: افتتاحي + مشتريات آجلة − مرتجعات − دفعات. لا يشمل أرشيف Smart.', filters: [],
+    columns: [col('supplier', 'المورد'), col('opening_fils', 'افتتاحي', 'money', true), col('purchases_fils', 'مشتريات آجلة', 'money', true), col('returns_fils', 'مرتجعات', 'money', true), col('paid_fils', 'المدفوع', 'money', true), col('balance_fils', 'الرصيد', 'money', true)],
+    sql: `SELECT *, opening_fils + purchases_fils - returns_fils - paid_fils AS balance_fils FROM (${PAYABLES_SQL}) WHERE opening_fils <> 0 OR purchases_fils <> 0 OR paid_fils <> 0 OR returns_fils <> 0 ORDER BY balance_fils DESC`,
+  },
+  receivables: {
+    group: 'الصندوق', title: 'ذمم العملاء (لنا)', hint: 'رصيد كل عميل: افتتاحي + مبيعات ذمم − مرتجعات − تحصيلات. لا يشمل أرشيف Smart.', filters: [],
+    columns: [col('party_name', 'العميل'), col('opening_fils', 'افتتاحي', 'money', true), col('sales_fils', 'مبيعات ذمم', 'money', true), col('returns_fils', 'مرتجعات', 'money', true), col('received_fils', 'المحصَّل', 'money', true), col('balance_fils', 'الرصيد', 'money', true)],
+    sql: `SELECT *, opening_fils + sales_fils - returns_fils - received_fils AS balance_fils FROM (${RECEIVABLES_SQL}) ORDER BY balance_fils DESC`,
+  },
+  cheques: {
+    group: 'الصندوق', title: 'كشف الشيكات', hint: 'الشيكات المستحقة خلال الفترة حسب تاريخ الاستحقاق.', filters: ['from', 'to'],
+    columns: [col('due_date', 'الاستحقاق', 'date'), col('dir', 'النوع'), col('number', 'رقم الشيك', 'ltr'), col('bank', 'البنك'), col('party', 'الاسم'), col('status', 'الحالة'), col('amount_fils', 'المبلغ', 'money', true)],
+    sql: `SELECT c.due_date, CASE c.direction WHEN 'in' THEN 'مستلم' ELSE 'صادر' END AS dir, c.number, c.bank, COALESCE(s.name, c.party_name) AS party,
+                 CASE c.status WHEN 'pending' THEN 'في الصندوق' WHEN 'deposited' THEN 'مودَع' WHEN 'collected' THEN 'محصَّل' WHEN 'returned' THEN 'مرتجع' WHEN 'endorsed' THEN 'مجيَّر' ELSE 'مصروف' END AS status, c.amount_fils
+          FROM cheques c LEFT JOIN suppliers s ON s.id = c.supplier_id WHERE c.due_date BETWEEN :from AND :to ORDER BY c.due_date, c.id`,
+  },
+  cheques_monthly: {
+    group: 'الصندوق', title: 'ملخص الشيكات الشهري', hint: 'مجموع الشيكات المستلمة والصادرة لكل شهر استحقاق.', filters: [],
+    columns: [col('month', 'الشهر', 'ltr'), col('in_count', 'مستلمة', 'num', true), col('in_fils', 'قيمة المستلمة', 'money', true), col('out_count', 'صادرة', 'num', true), col('out_fils', 'قيمة الصادرة', 'money', true)],
+    sql: `SELECT substr(due_date, 1, 7) AS month, SUM(direction = 'in') AS in_count, SUM(CASE direction WHEN 'in' THEN amount_fils ELSE 0 END) AS in_fils,
+                 SUM(direction = 'out') AS out_count, SUM(CASE direction WHEN 'out' THEN amount_fils ELSE 0 END) AS out_fils
+          FROM cheques GROUP BY month ORDER BY month DESC`,
   },
   // ---------- الأرباح والضريبة ----------
   profit: {

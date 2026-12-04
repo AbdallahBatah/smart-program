@@ -1,6 +1,7 @@
 modules = ["nodejs-22"]
-# عند كل تشغيل يُسحب آخر تحديث من GitHub ثم يبدأ البرنامج.
-run = ["sh", "-c", "git pull --ff-only origin main || echo 'تعذر سحب التحديث، يعمل البرنامج بالنسخة الحالية'; npm start"]
+# عند كل تشغيل يطابق البرنامج آخر نسخة على GitHub ثم يبدأ. قاعدة البيانات (data/) والمفاتيح (Secrets) خارج Git فلا تتأثر.
+# تنبيه: أي تعديل على الكود داخل Replit يُستبدل بنسخة GitHub عند التشغيل.
+run = ["sh", "-c", "(git fetch origin main && git reset --hard origin/main) || echo 'تعذر سحب التحديث، يعمل البرنامج بالنسخة الحالية'; npm start"]
 
 [deployment]
 run = ["sh", "-c", "npm start"]

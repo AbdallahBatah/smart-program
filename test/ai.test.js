@@ -240,3 +240,38 @@ test('المستخدمون: إعداد المدير، الدخول، والصل�
     await new Promise((r) => server.close(r));
   }
 });
+
+test('الذمم والشيكات: رصيد المورد والعميل، كشف الحساب، ودورة الشيك', async () => {
+  const { call, db, a, close } = await start([], {});
+  try {
+    await call('POST', '/api/purchases', { type: 'purchase', supplier_id: 1, ref_no: 'CR1', pay_mode: 'credit', lines: [{ item_id: a.id, qty: '5', cost_fils: 2000, sale_fils: 3000, expiry: '2099-01-01' }] }); // 10.400 آجل
+    await call('PUT', '/api/accounts/opening', { kind: 'supplier', supplier_id: 1, amount_fils: 50000, as_of: '2026-01-01' });
+    await call('POST', '/api/cash/vouchers', { type: 'payment', kind: 'supplier', supplier_id: 1, amount_fils: 20000 });
+    const pay = (await call('GET', '/api/accounts/payables')).body;
+    assert.equal(pay[0].balance_fils, 50000 + 10400 - 20000);
+    const st = (await call('GET', '/api/accounts/statement?kind=supplier&supplier_id=1')).body;
+    assert.equal(st.rows.length, 3);
+    assert.equal(st.rows[0].label, 'رصيد افتتاحي');
+    assert.equal(st.balance_fils, 40400);
+
+    const lot = db.prepare('SELECT id FROM lots WHERE item_id = ? ORDER BY id LIMIT 1').get(a.id);
+    await call('POST', '/api/sales', { lines: [{ item_id: a.id, lot_id: lot.id, qty: '2' }], party_name: 'أحمد', payments: [{ method: 'credit', amount_fils: 6000 }] });
+    await call('POST', '/api/cash/vouchers', { type: 'receipt', kind: 'customer', party_name: 'أحمد', amount_fils: 2500 });
+    const rec = (await call('GET', '/api/accounts/receivables')).body;
+    assert.equal(rec[0].party_name, 'أحمد');
+    assert.equal(rec[0].balance_fils, 3500);
+    assert.equal((await call('GET', `/api/accounts/statement?kind=customer&party_name=${encodeURIComponent('أحمد')}`)).body.balance_fils, 3500);
+
+    const ch = await call('POST', '/api/cheques', { direction: 'in', number: '1001', bank: 'العربي', amount_fils: 3500, due_date: '2027-01-15', party_name: 'أحمد' });
+    assert.deepEqual(ch.body.next, ['deposited', 'endorsed', 'returned']);
+    assert.equal((await call('POST', `/api/cheques/${ch.body.id}/status`, { status: 'collected' })).status, 400);
+    await call('POST', `/api/cheques/${ch.body.id}/status`, { status: 'deposited' });
+    const done = await call('POST', `/api/cheques/${ch.body.id}/status`, { status: 'collected' });
+    assert.equal(done.body.status_label, 'محصَّل');
+    assert.equal(done.body.history.length, 3);
+    assert.equal((await call('DELETE', `/api/cheques/${ch.body.id}`)).status, 400);
+    for (const key of ['payables', 'receivables', 'cheques', 'cheques_monthly']) assert.equal((await call('GET', `/api/reports/${key}?from=2020-01-01&to=2099-12-31`)).status, 200, key);
+  } finally {
+    await close();
+  }
+});

@@ -97,6 +97,7 @@ export function openDb(path = process.env.DB_PATH || join(here, '..', 'data', 'p
   if (version() < 5) runScript(db, readFileSync(join(here, 'migrations', '005-vouchers.sql'), 'utf8'), 5);
   if (version() < 6) runScript(db, readFileSync(join(here, 'migrations', '006-cash.sql'), 'utf8'), 6);
   if (version() < 7) runScript(db, readFileSync(join(here, 'migrations', '007-users.sql'), 'utf8'), 7);
+  if (version() < 8) runScript(db, readFileSync(join(here, 'migrations', '008-accounts.sql'), 'utf8'), 8);
   return db;
 }
 

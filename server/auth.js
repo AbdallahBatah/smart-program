@@ -31,7 +31,7 @@ export function requiredPermission(method, path) {
   if (path.startsWith('/api/purchases')) return 'purchases';
   if (path.startsWith('/api/sale-returns') || path.startsWith('/api/stock-vouchers')) return 'returns';
   if (path.startsWith('/api/documents')) return method === 'DELETE' ? 'docs_delete' : null;
-  if (path.startsWith('/api/cash')) return 'cash';
+  if (path.startsWith('/api/cash') || path.startsWith('/api/accounts') || path.startsWith('/api/cheques')) return 'cash';
   if (path.startsWith('/api/reports') || path.startsWith('/api/dashboard')) return 'reports';
   if (path.startsWith('/api/ai')) return 'ai';
   return null;
