@@ -8,7 +8,7 @@ export const TYPE_LABEL = {
   purchase: 'فاتورة مشتريات', stock_in: 'سند إدخال', sale: 'فاتورة مبيعات',
   sale_return: 'مرتجع بيع', purchase_return: 'مرتجع شراء', stock_out: 'سند إخراج', dispose: 'سند إتلاف', stocktake: 'سند جرد',
 };
-const PAY_METHODS = ['cash', 'card', 'cliq', 'wallet', 'credit'];
+const PAY_METHODS = ['cash', 'card', 'cliq', 'wallet', 'credit', 'insurance'];
 
 const today = () => new Date().toISOString().slice(0, 10);
 const isDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
@@ -66,6 +66,7 @@ export function loadDocument(db, id) {
 export function reverseDocument(db, doc) {
   if (doc.legacy) throw bad('مستندات الأرشيف منقولة من البرنامج القديم للعرض فقط، ولا تُعدَّل ولا تُحذف.');
   if (doc.status !== 'posted') throw bad('المستند محذوف مسبقاً.');
+  if (doc.claim_id) throw bad('الفاتورة داخلة في مطالبة تأمين، فلا تُعدَّل ولا تُحذف. ألغِ المطالبة أولاً.');
   const lines = db.prepare('SELECT l.*, i.name AS item_name FROM document_lines l JOIN items i ON i.id = l.item_id WHERE l.document_id = ?').all(doc.id);
   if (doc.type === 'sale') {
     const ret = db.prepare("SELECT number FROM documents WHERE source_document_id = ? AND status = 'posted'").get(doc.id);
@@ -312,6 +313,15 @@ export function registerDocuments(router, db) {
       if (!PAY_METHODS.includes(p.method)) throw bad('طريقة الدفع غير معروفة', 'payments');
       if (!Number.isInteger(p.amount_fils) || p.amount_fils < 0) throw bad('مبلغ الدفع غير صحيح', 'payments');
     }
+    // التأمين: حصة الشركة تُدفع بطريقة insurance وتدخل في مطالبتها. المريض والموافقة اختياريان.
+    const insuranceFils = payments.filter((p) => p.method === 'insurance').reduce((s, p) => s + p.amount_fils, 0);
+    const ins = body.insurance || {};
+    const patientId = Number(ins.patient_id) || null;
+    const insCompany = Number(ins.company_id) || null;
+    const insClass = Number(ins.class_id) || null;
+    if (insuranceFils > 0 && !db.prepare('SELECT 1 FROM insurance_companies WHERE id = ?').get(insCompany)) throw bad('اختر شركة التأمين', 'insurance');
+    if (insClass && !db.prepare('SELECT 1 FROM insurance_classes WHERE id = ? AND company_id = ?').get(insClass, insCompany)) throw bad('فئة التأمين لا تتبع الشركة', 'insurance');
+    if (patientId && !db.prepare('SELECT 1 FROM patients WHERE id = ?').get(patientId)) throw bad('المريض غير موجود', 'insurance');
     const paid = payments.reduce((s, p) => s + p.amount_fils, 0);
     if (paid !== calc.total_fils) throw bad(`مجموع الدفعات ${(paid / 1000).toFixed(3)} لا يساوي قيمة الفاتورة ${(calc.total_fils / 1000).toFixed(3)}`, 'payments');
     if (payments.some((p) => p.method === 'credit') && !partyName) throw bad('البيع بالذمم يحتاج اسم الحساب', 'party_name');
@@ -358,6 +368,10 @@ export function registerDocuments(router, db) {
       });
       const insertPayment = db.prepare('INSERT INTO document_payments (document_id, method, amount_fils) VALUES (?, ?, ?)');
       for (const p of payments) insertPayment.run(docId, p.method, p.amount_fils);
+      if (patientId || insuranceFils > 0) {
+        db.prepare('UPDATE documents SET patient_id = ?, insurance_company_id = ?, insurance_class_id = ?, approval_no = ?, insurance_fils = ? WHERE id = ?')
+          .run(patientId, insuranceFils > 0 ? insCompany : null, insuranceFils > 0 ? insClass : null, String(ins.approval_no ?? '').trim() || null, insuranceFils, docId);
+      }
       audit(db, { user: body.user_name, entity: 'documents', entityId: docId, action: reused ? 'update' : 'create', after: { type: 'sale', number, total_fils: calc.total_fils, lines: lines.length } });
       return docId;
     });

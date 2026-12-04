@@ -275,3 +275,38 @@ test('الذمم والشيكات: رصيد المورد والعميل، كشف
     await close();
   }
 });
+
+test('التأمين: بيع بتحمّل المريض، مطالبة، وتحصيل', async () => {
+  const { call, db, a, close } = await start([], {});
+  try {
+    const co = (await call('POST', '/api/insurance/companies', { name: 'النسر العربي', copay_pct: 20 })).body;
+    const cls = (await call('POST', `/api/insurance/companies/${co.id}/classes`, { name: 'أولى', copay_pct: 10, discount_pct: 5 })).body.classes.find((c) => c.name === 'أولى');
+    const pt = (await call('POST', '/api/patients', { name: 'ليلى', phone: '0790000000', company_id: co.id, class_id: cls.id, card_no: 'K-77' })).body;
+    assert.equal(pt.copay_pct, 10);
+    const lot = db.prepare('SELECT id FROM lots WHERE item_id = ?').get(a.id);
+    // فاتورة 6.000: المريض 10% = 0.600 والشركة 5.400
+    const bad1 = await call('POST', '/api/sales', { lines: [{ item_id: a.id, lot_id: lot.id, qty: '2' }], payments: [{ method: 'cash', amount_fils: 600 }, { method: 'insurance', amount_fils: 5400 }] });
+    assert.equal(bad1.status, 400);
+    const sale = await call('POST', '/api/sales', { lines: [{ item_id: a.id, lot_id: lot.id, qty: '2' }], payments: [{ method: 'cash', amount_fils: 600 }, { method: 'insurance', amount_fils: 5400 }],
+      insurance: { company_id: co.id, class_id: cls.id, patient_id: pt.id, approval_no: 'AP-1' } });
+    assert.equal(sale.status, 200);
+    const row = db.prepare('SELECT insurance_fils, patient_id, approval_no FROM documents WHERE id = ?').get(sale.body.id);
+    assert.equal(row.insurance_fils, 5400);
+    assert.equal(row.approval_no, 'AP-1');
+    // حصة الشركة لا تدخل الدرج النقدي.
+    assert.equal((await call('GET', '/api/cash/drawer')).body.cash_sales_fils, 600);
+    const un = (await call('GET', `/api/insurance/unclaimed?company_id=${co.id}`)).body;
+    assert.equal(un.total_fils, 5400 - 270);
+    const claim = await call('POST', '/api/insurance/claims', { company_id: co.id, from: '2020-01-01', to: '2099-12-31' });
+    assert.equal(claim.body.number, 'CLM-00001');
+    assert.equal(claim.body.total_fils, 5130);
+    assert.equal((await call('POST', '/api/insurance/claims', { company_id: co.id, from: '2020-01-01', to: '2099-12-31' })).status, 400);
+    const upd = await call('PUT', `/api/insurance/claims/${claim.body.id}`, { collected_fils: 5000, rejected_fils: 130 });
+    assert.equal(upd.body.status, 'closed');
+    assert.equal((await call('DELETE', `/api/insurance/claims/${claim.body.id}`)).status, 400);
+    assert.equal((await call('GET', `/api/patients/${pt.id}/history`)).body.invoices.length, 1);
+    for (const key of ['insurance_sales', 'insurance_claims', 'top_patients']) assert.equal((await call('GET', `/api/reports/${key}?from=2020-01-01&to=2099-12-31`)).status, 200, key);
+  } finally {
+    await close();
+  }
+});

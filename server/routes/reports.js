@@ -183,6 +183,27 @@ export const REPORTS = {
                  SUM(direction = 'out') AS out_count, SUM(CASE direction WHEN 'out' THEN amount_fils ELSE 0 END) AS out_fils
           FROM cheques GROUP BY month ORDER BY month DESC`,
   },
+  // ---------- التأمين ----------
+  insurance_sales: {
+    group: 'التأمين', title: 'مبيعات شركات التأمين', hint: 'فواتير التأمين لكل شركة: حصة المريض وحصة الشركة.', filters: ['from', 'to'],
+    columns: [col('company', 'الشركة'), col('count', 'الفواتير', 'num', true), col('total_fils', 'إجمالي الفواتير', 'money', true), col('patient_fils', 'حصة المرضى', 'money', true), col('insurance_fils', 'حصة الشركة', 'money', true), col('unclaimed_fils', 'غير مطالَب به', 'money', true)],
+    sql: `SELECT c.name AS company, COUNT(*) AS count, SUM(d.total_fils) AS total_fils, SUM(d.total_fils - d.insurance_fils) AS patient_fils, SUM(d.insurance_fils) AS insurance_fils,
+                 SUM(CASE WHEN d.claim_id IS NULL THEN d.insurance_fils ELSE 0 END) AS unclaimed_fils
+          FROM documents d JOIN insurance_companies c ON c.id = d.insurance_company_id
+          WHERE d.type = 'sale' AND d.status = 'posted' AND d.insurance_fils > 0 AND d.doc_date BETWEEN :from AND :to GROUP BY c.id ORDER BY insurance_fils DESC`,
+  },
+  insurance_claims: {
+    group: 'التأمين', title: 'كشف المطالبات', hint: 'كل مطالبة: المطلوب والمحصَّل والمرفوض والمتبقي.', filters: [],
+    columns: [col('number', 'المطالبة', 'ltr'), col('company', 'الشركة'), col('to_date', 'حتى', 'date'), col('invoices', 'الفواتير', 'num', true), col('total_fils', 'المطلوب', 'money', true), col('collected_fils', 'المحصَّل', 'money', true), col('rejected_fils', 'المرفوض', 'money', true), col('due_fils', 'المتبقي', 'money', true)],
+    sql: `SELECT c.number, i.name AS company, c.to_date, c.invoices, c.total_fils, c.collected_fils, c.rejected_fils, c.total_fils - c.collected_fils - c.rejected_fils AS due_fils
+          FROM insurance_claims c JOIN insurance_companies i ON i.id = c.company_id ORDER BY c.id DESC`,
+  },
+  top_patients: {
+    group: 'التأمين', title: 'الزبائن المميزون', hint: 'المرضى المعرَّفون مرتبون بقيمة مشترياتهم في الفترة.', filters: ['from', 'to'],
+    columns: [col('name', 'المريض'), col('phone', 'الهاتف', 'ltr'), col('company', 'التأمين'), col('count', 'الفواتير', 'num', true), col('total_fils', 'المشتريات', 'money', true)],
+    sql: `SELECT p.name, p.phone, c.name AS company, COUNT(*) AS count, SUM(d.total_fils) AS total_fils FROM documents d JOIN patients p ON p.id = d.patient_id LEFT JOIN insurance_companies c ON c.id = p.company_id
+          WHERE d.type = 'sale' AND d.status = 'posted' AND d.doc_date BETWEEN :from AND :to GROUP BY p.id ORDER BY total_fils DESC LIMIT 500`,
+  },
   // ---------- الأرباح والضريبة ----------
   profit: {
     group: 'الأرباح والضريبة', title: 'الأرباح والخسائر', hint: 'مجمل الربح = المبيعات ناقص الضريبة وكلفة البضاعة والمرتجعات والإتلاف. صافي الربح بعد طرح المصاريف المسجلة بسندات الصرف.', filters: ['from', 'to'],

@@ -13,6 +13,7 @@ import { registerReports } from './routes/reports.js';
 import { registerStock } from './routes/stock.js';
 import { registerCash } from './routes/cash.js';
 import { registerAccounts } from './routes/accounts.js';
+import { registerInsurance } from './routes/insurance.js';
 import { createAuth } from './auth.js';
 import { requestContext } from './context.js';
 import { timingSafeEqual } from 'node:crypto';
@@ -32,6 +33,7 @@ export function createApp(db = openDb(), aiOpts = {}) {
   registerStock(router, db);
   registerCash(router, db);
   registerAccounts(router, db);
+  registerInsurance(router, db);
   const auth = createAuth(db);
   auth.register(router);
 

@@ -3,7 +3,7 @@ import { h, money, formatDate, toast, debounce, setChildren, promptDialog, confi
 import { requestEdit } from '../edit-bus.js';
 import { printDocument } from '../print.js';
 
-export const PAY_LABEL = { cash: 'نقدي', card: 'بطاقة', cliq: 'CLIQ', wallet: 'محفظة', credit: 'ذمم', split: 'مقسّم', loan: 'إعارة', none: '—' };
+export const PAY_LABEL = { cash: 'نقدي', card: 'بطاقة', cliq: 'CLIQ', wallet: 'محفظة', credit: 'ذمم', insurance: 'تأمين', split: 'مقسّم', loan: 'إعارة', none: '—' };
 const REASON_LABEL = {
   owner: 'سحوبات المالك', loan_out: 'إعارة لصيدلية', loan_return: 'رد إعارة', sample: 'عينات وهدايا', correction: 'تصحيح مخزون',
   expired: 'منتهي الصلاحية', damaged: 'تالف أو مكسور', recalled: 'مسحوب من السوق', other: 'سبب آخر',

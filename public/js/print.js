@@ -1,7 +1,7 @@
 import { lookups } from './api.js';
 import { h, money, formatDate, toast } from './ui.js';
 
-const PAY = { cash: 'نقدي', card: 'بطاقة', cliq: 'CLIQ', wallet: 'محفظة', credit: 'ذمم', split: 'مقسّم', loan: 'إعارة' };
+const PAY = { cash: 'نقدي', card: 'بطاقة', cliq: 'CLIQ', wallet: 'محفظة', credit: 'ذمم', insurance: 'تأمين', split: 'مقسّم', loan: 'إعارة' };
 const UNIT = { strip: 'شريط', pill: 'حبة' };
 
 // يبني ورقة الطباعة: إيصال حراري 80mm أو صفحة A4.
