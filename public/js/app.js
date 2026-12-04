@@ -14,7 +14,7 @@ function showPharmacyName() {
 }
 
 async function render() {
-  const route = (location.hash.replace(/^#\//, '') || 'items').split('/')[0];
+  const route = (location.hash.replace(/^#\/?/, '') || 'items').split('/')[0];
   const page = routes[route] || routes.items;
   document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === route));
   if (cleanup) cleanup();

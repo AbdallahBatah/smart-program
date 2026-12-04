@@ -335,8 +335,10 @@ export async function openItemCard(itemId, { onSaved } = {}) {
   const scrim = h('div', { class: 'scrim', onclick: close });
 
   function markDirty() { dirty = true; }
-  body.addEventListener('input', markDirty);
-  body.addEventListener('change', markDirty);
+  // البحث عن بديل لا يُعد تعديلاً على المادة: البدائل تُحفظ فور اختيارها.
+  const onEdit = (e) => { if (e.target !== altSearch) markDirty(); };
+  body.addEventListener('input', onEdit);
+  body.addEventListener('change', onEdit);
 
   function clearErrors() {
     drawer.querySelectorAll('.err').forEach((e) => (e.textContent = ''));
