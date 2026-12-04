@@ -1,6 +1,7 @@
 import { api, lookups, refreshLookups } from '../api.js';
 import { usersCard, can } from '../auth-ui.js';
 import { jofotaraCard } from '../jofotara-ui.js';
+import { supplierMergeCard } from '../stock-tools.js';
 import { h, toast, confirmDialog, promptDialog, setChildren } from '../ui.js';
 
 const METHODS = [
@@ -209,6 +210,10 @@ export async function definitionsPage(view, { onLookupsChanged }) {
       can('users') ? usersCard() : null,
       can('definitions') ? jofotaraCard() : null,
       can('definitions') ? importCard() : null,
+      can('definitions') ? supplierMergeCard(changed) : null,
+      can('definitions') && !window.__DEMO__ ? h('section', { class: 'card', style: 'grid-column: 1 / -1' }, h('h3', {}, 'النسخ الاحتياطي'),
+        h('p', { class: 'muted' }, 'نزّل نسخة كاملة من قاعدة البيانات واحفظها خارج Replit (حاسوبك أو قرص خارجي). يُنصح بها يومياً. الملف يحتوي كل البيانات ومفاتيح الربط، فلا تشاركه.'),
+        h('a', { class: 'btn', href: '/api/backup', download: '' }, 'تنزيل نسخة احتياطية الآن')) : null,
       pricingRules(),
       simpleList({ title: 'الموردون والوكلاء', path: '/api/suppliers', rows: lookups.suppliers, label: 'مورد' }),
       simpleList({ title: 'الأسماء العلمية', path: '/api/scientific-names', rows: lookups.scientific_names, label: 'اسم علمي', ltr: true }),

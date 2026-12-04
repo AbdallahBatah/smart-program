@@ -1,8 +1,12 @@
 // استيراد بيانات Smart Pharmacy من داخل البرنامج: يُرفع ملف النسخة الاحتياطية (.dmp) من المتصفح مباشرة إلى الخادم.
 // الملف لا يُحفظ على القرص ولا يُرفع إلى GitHub. كلمات المرور ومفتاح الفوترة داخله لا تُنقل.
+import { readFileSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { bad, HttpError } from '../http.js';
 import { tx, audit } from '../db.js';
-import { prepareSmartDump, applySmartDump } from '../import/smart-dump.js';
+import { prepareSmartDump, applySmartDump, prepareSmartBalances, applySmartBalances } from '../import/smart-dump.js';
 
 const LIMIT = 80_000_000;
 
@@ -22,7 +26,7 @@ function readRaw(req) {
 
 // يفرّغ بيانات التجربة قبل الاستيراد. الإعدادات (الاسم، الشعار، قواعد التسعير) تبقى.
 // سندات الصندوق وإغلاقات الوردية تبقى: ليست من بيانات Smart.
-const WIPE = ['document_payments', 'document_lines', 'documents', 'lots', 'item_alternatives', 'item_barcodes', 'items', 'scientific_names', 'suppliers', 'categories', 'shelves'];
+const WIPE = ['account_openings', 'document_payments', 'document_lines', 'documents', 'lots', 'item_alternatives', 'item_barcodes', 'items', 'scientific_names', 'suppliers', 'categories', 'shelves'];
 
 export function registerImport(router, db) {
   // ?apply=1 ينفّذ، وبدونه معاينة فقط. ?replace=1 يحذف البيانات الحالية أولاً.
@@ -58,5 +62,36 @@ export function registerImport(router, db) {
       throw bad(`لم يتم الاستيراد: ${err.message}`);
     }
     return { applied: true, summary: prepared.summary, current };
+  });
+
+  // قراءة أرصدة الموردين والعملاء فقط من نسخة Smart (لقاعدة سبق نقل بياناتها). ?apply=1 يحفظها أرصدة افتتاحية.
+  router.post('/api/import/smart-balances', async ({ req, query }) => {
+    const buffer = await readRaw(req);
+    if (buffer.length < 1000) throw bad('اختر ملف النسخة الاحتياطية (.dmp) من مجلد Backup في Smart Pharmacy.');
+    let balances;
+    try {
+      balances = prepareSmartBalances(buffer);
+    } catch (err) {
+      throw bad(`تعذرت قراءة الملف: ${err.message}`);
+    }
+    if (query.get('apply') !== '1') return { applied: false, ...balances };
+    const done = tx(db, () => {
+      const r = applySmartBalances(db, balances);
+      audit(db, { entity: 'import', action: 'smart-balances', after: { ...r, as_of: balances.as_of } });
+      return r;
+    });
+    return { applied: true, ...balances, ...done };
+  });
+
+  // نسخة احتياطية كاملة من قاعدة البيانات، تُنزَّل ملفاً واحداً. تحتوي كل البيانات ومفاتيح الربط، فتُحفظ في مكان آمن.
+  router.get('/api/backup', ({ res }) => {
+    const file = join(tmpdir(), `pharmacy-backup-${randomBytes(6).toString('hex')}.db`);
+    db.exec(`VACUUM INTO '${file}'`);
+    const data = readFileSync(file);
+    unlinkSync(file);
+    audit(db, { entity: 'backup', action: 'download', after: { bytes: data.length } });
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="pharmacy-${stamp}.db"`, 'Content-Length': data.length, 'Cache-Control': 'no-store' });
+    res.end(data);
   });
 }

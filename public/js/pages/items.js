@@ -1,5 +1,5 @@
 import { api, lookups } from '../api.js';
-import { openBulkPrice } from '../stock-tools.js';
+import { openBulkPrice, openBulkRetail } from '../stock-tools.js';
 import { h, money, formatDate, toast, debounce, setChildren, crudToolbar } from '../ui.js';
 import { openItemCard, closeItemCard } from './item-card.js';
 
@@ -47,7 +47,8 @@ export async function itemsPage(view) {
       }).el,
       h('span', { class: 'muted' }, 'اضغط على أي مادة لفتح بطاقتها.'),
       h('div', { class: 'spacer', style: 'flex:1' }),
-      h('button', { class: 'btn small', type: 'button', title: 'رفع أو خفض أسعار البيع بنسبة لمورد أو تصنيف', onclick: async () => { if (await openBulkPrice()) reload(); } }, 'تعديل الأسعار بالجملة')),
+      h('button', { class: 'btn small', type: 'button', title: 'رفع أو خفض أسعار البيع بنسبة لمورد أو تصنيف', onclick: async () => { if (await openBulkPrice()) reload(); } }, 'تعديل الأسعار بالجملة'),
+      h('button', { class: 'btn small', type: 'button', title: 'أسعار الشريط والحبة لمواد كثيرة في جدول واحد', onclick: async () => { if (await openBulkRetail()) reload(); } }, 'تعديل التجزئة بالجملة')),
     counters,
     h('div', { class: 'toolbar' },
       h('div', { class: 'search' }, search, h('kbd', {}, '/')),

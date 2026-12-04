@@ -59,6 +59,20 @@ export async function insurancePage(view) {
   // ---------- المرضى ----------
   async function drawPatients() {
     let editing = null;
+    // إعدادات نقاط الولاء.
+    const loy = await api.get('/api/loyalty/settings');
+    const lOn = h('input', { type: 'checkbox', checked: loy.enabled });
+    const lRate = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr', value: loy.rate, style: 'width:90px' });
+    const lValue = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr', value: (loy.value_fils / 1000).toFixed(3), style: 'width:90px' });
+    const loyaltyCard = h('section', { class: 'card' }, h('h3', {}, 'نقاط الولاء'),
+      h('div', { class: 'rep-filters', style: 'margin-top:8px' },
+        h('label', { class: 'check' }, lOn, ' مفعّلة'),
+        h('label', {}, 'نقاط لكل دينار مدفوع '), lRate, h('label', {}, 'قيمة النقطة عند الاستبدال (دينار) '), lValue,
+        h('button', { class: 'btn', type: 'button', onclick: () => run(async () => {
+          await api.put('/api/loyalty/settings', { enabled: lOn.checked, rate: Number(lRate.value), value_fils: toFils(lValue.value) });
+          toast('حُفظت إعدادات نقاط الولاء');
+        }) }, 'حفظ')),
+      h('p', { class: 'hint' }, 'المريض المعرَّف يكسب النقاط عند اختياره في فاتورة البيع (زر «مريض»)، مع نقاط المادة إن عُرّفت في بطاقتها. يستبدلها خصماً من الزر نفسه. حذف الفاتورة يلغي نقاطها.'));
     const search = h('input', { type: 'search', placeholder: 'ابحث بالاسم أو الهاتف أو رقم البطاقة' });
     const list = h('div', {});
     const name = h('input', { type: 'text', placeholder: 'اسم المريض' });
@@ -74,16 +88,26 @@ export async function insurancePage(view) {
     const load = async () => {
       const rows = await api.get(`/api/patients?q=${encodeURIComponent(search.value.trim())}`);
       setChildren(list, rows.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'grid' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'المريض'), h('th', {}, 'الهاتف'), h('th', {}, 'التأمين'), h('th', {}, 'البطاقة'), h('th', { class: 'num' }, 'خصم %'), h('th', {}, ''))),
+        h('thead', {}, h('tr', {}, h('th', {}, 'المريض'), h('th', {}, 'الهاتف'), h('th', {}, 'التأمين'), h('th', {}, 'البطاقة'), h('th', { class: 'num' }, 'خصم %'), h('th', { class: 'num' }, 'النقاط'), h('th', {}, ''))),
         h('tbody', {}, ...rows.map((p) => h('tr', {}, h('td', {}, h('b', {}, p.name)), h('td', { class: 'num' }, p.phone || ''), h('td', {}, p.company_name ? `${p.company_name} · ${p.class_name || ''}` : ''),
-          h('td', { class: 'num' }, p.card_no || ''), h('td', { class: 'num' }, p.discount_pct || ''),
+          h('td', { class: 'num' }, p.card_no || ''), h('td', { class: 'num' }, p.discount_pct || ''), h('td', { class: 'num' }, h('b', {}, p.points || 0)),
           h('td', {}, h('div', { style: 'display:flex;gap:4px' },
             h('button', { class: 'btn small', type: 'button', onclick: () => { editing = p; title.textContent = `تعديل: ${p.name}`; name.value = p.name; phone.value = p.phone || ''; company.value = p.company_id || 0; drawCls(p.class_id); card.value = p.card_no || ''; disc.value = p.discount_pct || ''; name.focus(); } }, 'تعديل'),
-            h('button', { class: 'btn small', type: 'button', onclick: () => history(p) }, 'عرض السجل')))))))) : h('div', { class: 'card' }, 'لا مرضى مطابقون. أضف المريض من النموذج أعلاه.'));
+            h('button', { class: 'btn small', type: 'button', onclick: () => history(p) }, 'عرض السجل'),
+            h('button', { class: 'btn small', type: 'button', title: 'إضافة أو خصم نقاط يدوياً', onclick: async () => {
+              const input = h('input', { type: 'number', class: 'num', placeholder: 'مثال: 50 أو -20' });
+              const dialog = h('dialog', { class: 'ask' }, h('h3', {}, `تعديل نقاط ${p.name}`), h('p', { class: 'muted' }, `الرصيد الحالي ${p.points || 0} نقطة. الموجب يضيف والسالب يخصم.`), input,
+                h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => run(async () => { await api.post(`/api/patients/${p.id}/points`, { points: Number(input.value) }); dialog.close(); toast('عُدّل رصيد النقاط'); load(); }) }, 'حفظ'),
+                  h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'إلغاء')));
+              dialog.addEventListener('close', () => dialog.remove());
+              document.body.append(dialog);
+              dialog.showModal();
+              input.focus();
+            } }, 'نقاط')))))))) : h('div', { class: 'card' }, 'لا مرضى مطابقون. أضف المريض من النموذج أعلاه.'));
     };
     let timer;
     search.oninput = () => { clearTimeout(timer); timer = setTimeout(() => run(load), 250); };
-    setChildren(body,
+    setChildren(body, loyaltyCard,
       h('section', { class: 'card' }, title,
         h('div', { class: 'rep-filters', style: 'margin-top:8px' }, name, phone, company, cls, card, disc,
           h('button', { class: 'btn primary', type: 'button', onclick: () => run(async () => {

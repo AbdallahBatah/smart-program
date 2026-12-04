@@ -70,6 +70,8 @@ export function reverseDocument(db, doc) {
   if (['SUBMITTED', 'ALREADY_SUBMITTED'].includes(doc.einv_status)) throw bad('الفاتورة معتمدة في نظام الفوترة الوطني، فلا تُعدَّل ولا تُحذف. صحّحها بمرتجع بيع مرتبط بها.');
   if (doc.claim_id) throw bad('الفاتورة داخلة في مطالبة تأمين، فلا تُعدَّل ولا تُحذف. ألغِ المطالبة أولاً.');
   const lines = db.prepare('SELECT l.*, i.name AS item_name FROM document_lines l JOIN items i ON i.id = l.item_id WHERE l.document_id = ?').all(doc.id);
+  // نقاط الولاء المكتسبة أو المستبدلة بهذه الفاتورة تُلغى معها.
+  db.prepare('DELETE FROM loyalty_moves WHERE document_id = ?').run(doc.id);
   if (doc.type === 'sale') {
     const ret = db.prepare("SELECT number FROM documents WHERE source_document_id = ? AND status = 'posted'").get(doc.id);
     if (ret) throw bad(`للفاتورة مرتجع (${ret.number}). احذف المرتجع أولاً.`);
@@ -335,6 +337,15 @@ export function registerDocuments(router, db) {
     if (insuranceFils > 0 && !db.prepare('SELECT 1 FROM insurance_companies WHERE id = ?').get(insCompany)) throw bad('اختر شركة التأمين', 'insurance');
     if (insClass && !db.prepare('SELECT 1 FROM insurance_classes WHERE id = ? AND company_id = ?').get(insClass, insCompany)) throw bad('فئة التأمين لا تتبع الشركة', 'insurance');
     if (patientId && !db.prepare('SELECT 1 FROM patients WHERE id = ?').get(patientId)) throw bad('المريض غير موجود', 'insurance');
+    // نقاط الولاء: الاستبدال يظهر خصماً على الفاتورة، فيجب أن يغطيه الخصم المرسل.
+    const loyalty = { on: getSetting(db, 'loyalty_enabled', '0') === '1', rate: Number(getSetting(db, 'loyalty_rate', '1')) || 0, value: Number(getSetting(db, 'loyalty_value_fils', '10')) || 0 };
+    const redeem = Math.max(0, Math.round(Number(body.redeem_points) || 0));
+    if (redeem) {
+      if (!loyalty.on || !patientId) throw bad('استبدال النقاط يحتاج مريضاً معرَّفاً ونقاط ولاء مفعّلة', 'redeem');
+      const balance = db.prepare('SELECT COALESCE(SUM(points), 0) AS p FROM loyalty_moves WHERE patient_id = ? AND (document_id IS NULL OR document_id <> ?)').get(patientId, replace?.id ?? 0).p;
+      if (redeem > balance) throw bad(`رصيد نقاط المريض ${balance} لا يكفي لاستبدال ${redeem}`, 'redeem');
+      if (calc.gross_fils - calc.total_fils < redeem * loyalty.value) throw bad('خصم الفاتورة أقل من قيمة النقاط المستبدلة', 'redeem');
+    }
     const paid = payments.reduce((s, p) => s + p.amount_fils, 0);
     if (paid !== calc.total_fils) throw bad(`مجموع الدفعات ${(paid / 1000).toFixed(3)} لا يساوي قيمة الفاتورة ${(calc.total_fils / 1000).toFixed(3)}`, 'payments');
     if (payments.some((p) => p.method === 'credit') && !partyName) throw bad('البيع بالذمم يحتاج اسم الحساب', 'party_name');
@@ -384,6 +395,13 @@ export function registerDocuments(router, db) {
       if (patientId || insuranceFils > 0) {
         db.prepare('UPDATE documents SET patient_id = ?, insurance_company_id = ?, insurance_class_id = ?, approval_no = ?, insurance_fils = ? WHERE id = ?')
           .run(patientId, insuranceFils > 0 ? insCompany : null, insuranceFils > 0 ? insClass : null, String(ins.approval_no ?? '').trim() || null, insuranceFils, docId);
+      }
+      if (loyalty.on && patientId) {
+        const move = db.prepare('INSERT INTO loyalty_moves (patient_id, document_id, points, note) VALUES (?, ?, ?, ?)');
+        if (redeem) move.run(patientId, docId, -redeem, 'استبدال');
+        // الكسب: نقاط لكل دينار مدفوع، ونقاط المادة المعرَّفة لكل علبة.
+        const earned = Math.floor((calc.total_fils / 1000) * loyalty.rate) + Math.floor(lines.reduce((s, l) => s + (Number(l.item.points) || 0) * (l.qtyBase / perBoxOf(l.item)), 0));
+        if (earned > 0) move.run(patientId, docId, earned, 'كسب');
       }
       audit(db, { user: body.user_name, entity: 'documents', entityId: docId, action: reused ? 'update' : 'create', after: { type: 'sale', number, total_fils: calc.total_fils, lines: lines.length } });
       return docId;

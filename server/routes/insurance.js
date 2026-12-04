@@ -55,7 +55,8 @@ export function registerInsurance(router, db) {
   });
 
   // ---------- المرضى ----------
-  const PATIENT = `SELECT p.*, c.name AS company_name, k.name AS class_name, k.copay_pct FROM patients p
+  const PATIENT = `SELECT p.*, c.name AS company_name, k.name AS class_name, k.copay_pct,
+                          (SELECT COALESCE(SUM(points), 0) FROM loyalty_moves WHERE patient_id = p.id) AS points FROM patients p
                    LEFT JOIN insurance_companies c ON c.id = p.company_id LEFT JOIN insurance_classes k ON k.id = p.class_id`;
   router.get('/api/patients', ({ query }) => {
     const q = `%${(query.get('q') || '').trim()}%`;
@@ -89,6 +90,32 @@ export function registerInsurance(router, db) {
         `SELECT i.name, COUNT(DISTINCT d.id) AS times, MAX(d.doc_date) AS last_date FROM document_lines l JOIN documents d ON d.id = l.document_id JOIN items i ON i.id = l.item_id
          WHERE d.patient_id = ? AND d.type = 'sale' AND d.status = 'posted' GROUP BY i.id ORDER BY last_date DESC LIMIT 50`, id),
     };
+  });
+
+  // ---------- نقاط الولاء ----------
+  const loyalty = () => ({ enabled: getSetting(db, 'loyalty_enabled', '0') === '1', rate: Number(getSetting(db, 'loyalty_rate', '1')), value_fils: Number(getSetting(db, 'loyalty_value_fils', '10')) });
+  router.get('/api/loyalty/settings', loyalty);
+  router.put('/api/loyalty/settings', async ({ req }) => {
+    const b = await readJson(req);
+    const rate = Number(b.rate);
+    const value = Math.round(Number(b.value_fils));
+    if (!(rate >= 0 && rate <= 1000)) throw bad('النقاط لكل دينار رقم من 0 فأكثر', 'rate');
+    if (!(value >= 0 && value <= 100000)) throw bad('قيمة النقطة بالفلس رقم من 0 فأكثر', 'value_fils');
+    setSetting(db, 'loyalty_enabled', b.enabled ? '1' : '0');
+    setSetting(db, 'loyalty_rate', rate);
+    setSetting(db, 'loyalty_value_fils', value);
+    return loyalty();
+  });
+  // تعديل يدوي لرصيد النقاط (هدية أو تصحيح).
+  router.post('/api/patients/:id/points', async ({ req, params }) => {
+    const id = intParam(params.id);
+    const b = await readJson(req);
+    const points = Math.round(Number(b.points));
+    if (!Number.isFinite(points) || !points) throw bad('اكتب عدد النقاط (موجب للإضافة، سالب للخصم)', 'points');
+    if (!one('SELECT 1 FROM patients WHERE id = ?', id)) throw notFound('المريض غير موجود');
+    db.prepare('INSERT INTO loyalty_moves (patient_id, points, note) VALUES (?, ?, ?)').run(id, points, String(b.note ?? '').trim() || 'تعديل يدوي');
+    audit(db, { entity: 'patients', entityId: id, action: 'points', after: { points } });
+    return one(`${PATIENT} WHERE p.id = ?`, id);
   });
 
   // ---------- المطالبات ----------

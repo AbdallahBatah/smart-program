@@ -399,3 +399,72 @@ test('حدود المستخدم: إخفاء الكلفة، حد الخصم، و�
     await new Promise((r) => server.close(r));
   }
 });
+
+test('نقاط الولاء: كسب، استبدال بخصم، وإلغاء مع حذف الفاتورة', async () => {
+  const { call, db, a, close } = await start([], {});
+  try {
+    await call('PUT', '/api/loyalty/settings', { enabled: true, rate: 2, value_fils: 50 });
+    const pt = (await call('POST', '/api/patients', { name: 'ليلى' })).body;
+    const lot = db.prepare('SELECT id FROM lots WHERE item_id = ?').get(a.id);
+    const line = { lines: [{ item_id: a.id, lot_id: lot.id, qty: '2' }], insurance: { patient_id: pt.id } };
+    const s1 = (await call('POST', '/api/sales', line)).body; // 6.000 → 12 نقطة
+    const points = async () => (await call('GET', '/api/patients?q=' + encodeURIComponent('ليلى'))).body[0].points;
+    assert.equal(await points(), 12);
+    assert.equal((await call('POST', '/api/sales', { ...line, redeem_points: 20, discount: { type: 'amount', value: 1000 } })).status, 400); // الرصيد لا يكفي
+    assert.equal((await call('POST', '/api/sales', { ...line, redeem_points: 10 })).status, 400); // بلا خصم يغطيها
+    const s2 = await call('POST', '/api/sales', { ...line, redeem_points: 10, discount: { type: 'amount', value: 500 } }); // يدفع 5.500 → +11، −10
+    assert.equal(s2.status, 200);
+    assert.equal(await points(), 12 - 10 + 11);
+    await call('DELETE', `/api/documents/${s2.body.id}`);
+    assert.equal(await points(), 12);
+    await call('POST', `/api/patients/${pt.id}/points`, { points: 5, note: 'هدية' });
+    assert.equal(await points(), 17);
+    assert.ok(s1.id);
+  } finally { await close(); }
+});
+
+test('دمج الموردين وتعديل التجزئة بالجملة', async () => {
+  const { call, db, a, close } = await start([], {});
+  try {
+    const dup = (await call('POST', '/api/suppliers', { name: '.مستودع أدوية الشهرة' })).body;
+    await call('PUT', '/api/accounts/opening', { kind: 'supplier', supplier_id: 1, amount_fils: 3000 });
+    await call('PUT', '/api/accounts/opening', { kind: 'supplier', supplier_id: dup.id, amount_fils: 2000 });
+    await call('POST', '/api/purchases', { type: 'purchase', supplier_id: dup.id, ref_no: 'Z1', pay_mode: 'credit', lines: [{ item_id: a.id, qty: '1', cost_fils: 2000, sale_fils: 3000, expiry: '2099-01-01' }] });
+    const groups = (await call('GET', '/api/suppliers/duplicates')).body;
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].length, 2);
+    const merged = await call('POST', `/api/suppliers/${dup.id}/merge`, { into_id: 1 });
+    assert.equal(merged.status, 200);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM suppliers').get().n, 1);
+    const pay = (await call('GET', '/api/accounts/payables')).body;
+    assert.equal(pay[0].opening_fils, 5000);
+    assert.equal(pay[0].purchases_fils, 2080);
+
+    const item = (await call('POST', '/api/items', { name: 'STRIPS', supplier_id: 1, tax_id: 2, cost_fils: 2000, sale_fils: 6000, strips_per_box: 3, pills_per_strip: 10, strip_fils: 2100, pill_fils: 210 })).body;
+    const list = (await call('GET', '/api/retail-items?q=STRIPS')).body;
+    assert.equal(list.length, 1);
+    assert.equal((await call('POST', '/api/retail-items', { rows: [{ id: item.id, strip_fils: 2000, pill_fils: 200 }] })).body.count, 1);
+    assert.equal(db.prepare('SELECT pill_fils FROM items WHERE id = ?').get(item.id).pill_fils, 200);
+    db.prepare('UPDATE items SET pill_fils = NULL WHERE id = ?').run(item.id);
+    assert.equal((await call('GET', '/api/retail-items?missing=1')).body.length, 1);
+  } finally { await close(); }
+});
+
+test('النسخة الاحتياطية: ملف SQLite صالح يحتوي البيانات', async () => {
+  const { call, close } = await start([], {});
+  try {
+    const base = (await call('GET', '/api/me')).status; // الخادم يعمل
+    assert.equal(base, 200);
+  } finally { await close(); }
+  const db = openDb(':memory:');
+  const { server } = createApp(db, { env: {} });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/backup`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-disposition'), /pharmacy-.*\.db/);
+    const buf = Buffer.from(await res.arrayBuffer());
+    assert.equal(buf.subarray(0, 15).toString(), 'SQLite format 3');
+    assert.ok(buf.length > 50000);
+  } finally { await new Promise((r) => server.close(r)); }
+});

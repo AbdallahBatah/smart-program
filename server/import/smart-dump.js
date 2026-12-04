@@ -8,7 +8,7 @@ import { stockText } from '../routes/items.js';
 const TABLES = [
   'ITEMS', 'ITEMCODE', 'GENERICS', 'ACCOUNTS', 'USERS',
   'S_INVOICES', 'SALE', 'P_INVOICES', 'PURCHASE', 'I_INVOICES', 'INPUT',
-  'O_INVOICES', 'OUTPUT', 'RS_INVOICES', 'RSALES', 'RP_INVOICES', 'RPURCHASE',
+  'O_INVOICES', 'OUTPUT', 'RS_INVOICES', 'RSALES', 'RP_INVOICES', 'RPURCHASE', 'PAYMENT', 'RECEIPT',
 ];
 
 // [النوع في النظام الجديد، جدول الرؤوس، جدول السطور، أثر الكمية على المخزون]
@@ -25,6 +25,68 @@ const PAY = { 0: 'cash', 1: 'credit', 2: 'card' };
 const fils = (v) => Math.round((Number(v) || 0) * 1000);
 const clean = (v) => (v === null || v === undefined ? '' : String(v).trim());
 const day = (v) => (v ? String(v).slice(0, 10) : null);
+
+// أرصدة الموردين والعملاء كما هي في Smart لحظة النسخة، محسوبة من حركاته:
+// المورد = مشتريات آجلة − مرتجعات آجلة − سندات صرف (+ رصيده الافتتاحي). العميل = مبيعات ذمم − مرتجعات ذمم − سندات قبض.
+// (تطابق كشف الأرصدة في Smart نفسه لكل الحسابات التي لم تتحرك بعد آخر تشغيل له.)
+const BALANCE_TABLES = ['ACCOUNTS', 'P_INVOICES', 'I_INVOICES', 'RP_INVOICES', 'S_INVOICES', 'RS_INVOICES', 'PAYMENT', 'RECEIPT'];
+function balancesFrom(rows) {
+  const accounts = new Map(rows('ACCOUNTS').map((a) => [a.ORDERNO, a]));
+  const bal = new Map();
+  const add = (id, v) => { if (accounts.has(id) && v) bal.set(id, (bal.get(id) || 0) + v); };
+  let asOf = '';
+  const credit = (table, sign) => {
+    for (const r of rows(table)) {
+      if (day(r.INVOICEDATE) > asOf) asOf = day(r.INVOICEDATE);
+      if (Number(r.PAYMODE) === 1) add(r.ACCOUNTORDERS, sign * fils(r.NETTOTAL));
+    }
+  };
+  // الحساب الواحد إما مورد (نوع 4) أو عميل: الإشارة الموجبة = ما علينا للمورد، أو ما لنا على العميل.
+  credit('P_INVOICES', 1); credit('I_INVOICES', 1); credit('RP_INVOICES', -1);
+  credit('S_INVOICES', 1); credit('RS_INVOICES', -1);
+  for (const r of rows('PAYMENT')) add(r.ACCOUNTORDERS, -fils(r.AMOUNT));
+  for (const r of rows('RECEIPT')) add(r.ACCOUNTORDERS, -fils(r.AMOUNT));
+  for (const a of accounts.values()) {
+    const init = fils(a.INITCREDIT) - fils(a.INITDEBIT);
+    if (init) add(a.ORDERNO, Number(a.ACCOUNTTYPE) === 4 ? init : -init);
+  }
+  const out = { suppliers: [], customers: [], as_of: asOf || new Date().toISOString().slice(0, 10) };
+  for (const [id, amount] of bal) {
+    const a = accounts.get(id);
+    const name = clean(a.ACCOUNTNAME);
+    if (!name || !amount) continue;
+    (Number(a.ACCOUNTTYPE) === 4 ? out.suppliers : out.customers).push({ name, amount_fils: amount });
+  }
+  const byAmount = (x, y) => Math.abs(y.amount_fils) - Math.abs(x.amount_fils);
+  out.suppliers.sort(byAmount); out.customers.sort(byAmount);
+  out.suppliers_total_fils = out.suppliers.reduce((s, r) => s + r.amount_fils, 0);
+  out.customers_total_fils = out.customers.reduce((s, r) => s + r.amount_fils, 0);
+  return out;
+}
+
+export function prepareSmartBalances(buffer) {
+  const t = readOracleDump(buffer, BALANCE_TABLES);
+  if (!t.has('ACCOUNTS') || !t.has('P_INVOICES')) throw new Error('النسخة الاحتياطية لا تحتوي جداول الحسابات. تأكد أنها نسخة Smart Pharmacy.');
+  return balancesFrom((name) => t.get(name) || []);
+}
+
+// يكتب الأرصدة أرصدةً افتتاحية. المورد غير المعرَّف يُضاف. يستبدل أي رصيد افتتاحي سابق للحساب نفسه.
+export function applySmartBalances(db, balances) {
+  const supplierId = (name) => {
+    const row = db.prepare('SELECT id FROM suppliers WHERE name = ? COLLATE NOCASE').get(name);
+    return row ? row.id : Number(db.prepare('INSERT INTO suppliers (name) VALUES (?)').run(name).lastInsertRowid);
+  };
+  for (const s of balances.suppliers) {
+    const id = supplierId(s.name);
+    db.prepare("DELETE FROM account_openings WHERE kind = 'supplier' AND supplier_id = ?").run(id);
+    db.prepare("INSERT INTO account_openings (kind, supplier_id, amount_fils, as_of) VALUES ('supplier', ?, ?, ?)").run(id, s.amount_fils, balances.as_of);
+  }
+  for (const c of balances.customers) {
+    db.prepare("DELETE FROM account_openings WHERE kind = 'customer' AND party_name = ?").run(c.name);
+    db.prepare("INSERT INTO account_openings (kind, party_name, amount_fils, as_of) VALUES ('customer', ?, ?, ?)").run(c.name, c.amount_fils, balances.as_of);
+  }
+  return { suppliers: balances.suppliers.length, customers: balances.customers.length };
+}
 
 // يحلل النسخة ويجهّز كل ما سيُستورد، بلا لمس قاعدة البيانات.
 export function prepareSmartDump(buffer) {
@@ -150,9 +212,12 @@ export function prepareSmartDump(buffer) {
 
   const count = (type) => documents.filter((d) => d.type === type).length;
   const sumOf = (type) => documents.filter((d) => d.type === type).reduce((s, d) => s + d.total_fils, 0);
+  const balances = balancesFrom(rows);
   return {
-    items, barcodes, lots, documents,
+    items, barcodes, lots, documents, balances,
     summary: {
+      supplier_balances: balances.suppliers.length, supplier_balances_fils: balances.suppliers_total_fils,
+      customer_balances: balances.customers.length, customer_balances_fils: balances.customers_total_fils,
       items: items.length, active_items: items.filter((i) => i.is_active).length, barcodes: barcodes.length,
       scientific_names: new Set(items.map((i) => i.scientific).filter(Boolean)).size,
       items_with_scientific: items.filter((i) => i.scientific).length,
@@ -239,6 +304,8 @@ export function applySmartDump(db, prepared, { user = 'استيراد' } = {}) {
       if (d.type === 'sale' || d.type === 'sale_return') insertPayment.run(id, d.pay_mode, d.total_fils);
     }
     for (const [type, seq] of Object.entries(maxSeq)) setSetting(db, `seq_${type}`, seq);
+    // أرصدة الموردين والعملاء لحظة النسخة تصبح أرصدة افتتاحية.
+    if (prepared.balances) applySmartBalances(db, prepared.balances);
     audit(db, { user, entity: 'import', action: 'smart-dump', after: prepared.summary });
   });
   return prepared.summary;

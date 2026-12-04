@@ -1,6 +1,7 @@
 // الذمم والشيكات: أرصدة الموردين والعملاء مع كشف الحساب والرصيد الافتتاحي، وسجل الشيكات وحالاتها.
 import { api, lookups } from '../api.js';
 import { h, money, formatDate, toast, setChildren, confirmDialog, promptDialog } from '../ui.js';
+import { importSmartBalances } from '../stock-tools.js';
 
 const toFils = (text) => Math.round(Number(String(text).replace(',', '.')) * 1000);
 const ACTION = { deposited: 'إيداع في البنك', collected: 'تحصيل', returned: 'إعادة (مرتجع)', endorsed: 'تجيير', paid: 'صرف', pending: 'إعادة إلى الصندوق' };
@@ -67,7 +68,9 @@ export async function accountsPage(view) {
     else picker.onkeydown = (e) => { if (e.key === 'Enter' && picker.value.trim()) statement('customer', { party_name: picker.value.trim() }, draw); };
     setChildren(body,
       h('div', { class: 'kpis' }, h('div', { class: `kpi ${isPay ? 'warn' : ''}` }, h('small', {}, isPay ? 'مجموع ما علينا للموردين' : 'مجموع ما لنا على العملاء'), h('b', { class: 'num' }, money(total)), h('span', {}, `${rows.length} حساب`))),
-      h('div', { class: 'toolbar' }, picker, h('span', { class: 'muted', style: 'align-self:center' }, 'اضغط على الحساب لفتح كشفه وتعديل رصيده الافتتاحي. لتسجيل دفعة أو تحصيل استخدم شاشة الصندوق.')),
+      h('div', { class: 'toolbar' }, picker,
+        h('button', { class: 'btn', type: 'button', title: 'يحسب أرصدة الموردين والعملاء من نسخة Smart ويحفظها أرصدة افتتاحية', onclick: async () => { if (await importSmartBalances()) draw(); } }, 'قراءة الأرصدة من Smart'),
+        h('span', { class: 'muted', style: 'align-self:center' }, 'اضغط على الحساب لفتح كشفه. الدفع والتحصيل من شاشة الصندوق.')),
       rows.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'grid' },
         h('thead', {}, h('tr', {}, h('th', {}, isPay ? 'المورد' : 'العميل'), h('th', { class: 'num' }, 'افتتاحي'), h('th', { class: 'num' }, isPay ? 'مشتريات آجلة' : 'مبيعات ذمم'), h('th', { class: 'num' }, 'مرتجعات'), h('th', { class: 'num' }, isPay ? 'المدفوع' : 'المحصَّل'), h('th', { class: 'num' }, 'الرصيد'))),
         h('tbody', {}, ...rows.map((r) => h('tr', { tabIndex: 0, style: 'cursor:pointer', onclick: () => open(r), onkeydown: (e) => { if (e.key === 'Enter') open(r); } },

@@ -66,6 +66,7 @@ export function createApp(db = openDb(), aiOpts = {}) {
         let result = await requestContext.run({ user }, () => found.handler({ req, res, params: found.params, query: url.searchParams }));
         // من لا يملك صلاحية رؤية الكلفة لا تصله في شاشات المواد والبيع وكشف الفواتير. شاشات المشتريات لها صلاحيتها.
         if (user && !user.permissions.includes('see_cost') && /^\/api\/(items|sales|documents|stocktake|alerts)/.test(url.pathname)) result = hideCost(result);
+        if (res.writableEnded) return; // المعالج أرسل الرد بنفسه (تنزيل ملف)
         return sendJson(res, 200, result);
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'الطريقة غير مسموحة');

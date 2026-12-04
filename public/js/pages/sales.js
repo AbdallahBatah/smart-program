@@ -275,7 +275,7 @@ export async function salesPage(view) {
     }
     try {
       const doc = await api.post('/api/sales', {
-        replace_id: t.editDoc?.id, party_name: forced?.party || t.party, discount: discount(), payments, insurance: forced?.insurance || (t.patient ? { patient_id: t.patient.id } : undefined),
+        replace_id: t.editDoc?.id, party_name: forced?.party || t.party, discount: discount(), payments, insurance: forced?.insurance || (t.patient ? { patient_id: t.patient.id } : undefined), redeem_points: t.redeem || undefined,
         lines: t.lines.map((l) => ({ item_id: l.item.id, lot_id: l.lot.id, qty: l.qty, unit: l.unit, discount_pct: Number(l.disc) || 0 })),
       });
       const got = toFils(t.received);
@@ -299,14 +299,31 @@ export async function salesPage(view) {
     const search = h('input', { type: 'search', placeholder: 'ابحث بالاسم أو الهاتف أو رقم البطاقة', autocomplete: 'off' });
     const results = h('div', {});
     let timer;
-    const pick = (p) => {
+    let loyalty = { enabled: false };
+    api.get('/api/loyalty/settings').then((s) => { loyalty = s; }).catch(() => {});
+    const apply = (p, redeem) => {
       const t = tab();
       t.patient = p;
       t.party = p.name;
-      if (p.discount_pct > 0) { t.discountType = 'pct'; t.discountValue = String(p.discount_pct); }
+      t.redeem = redeem;
+      if (redeem) { t.discountType = 'amount'; t.discountValue = fromFils(redeem * loyalty.value_fils); }
+      else if (p.discount_pct > 0) { t.discountType = 'pct'; t.discountValue = String(p.discount_pct); }
       dialog.close();
       draw();
-      toast(p.discount_pct > 0 ? `المريض ${p.name}: طُبّق خصمه الثابت ${p.discount_pct}%.` : `المريض ${p.name}: ستدخل الفاتورة في سجله.`, 'info');
+      toast(redeem ? `المريض ${p.name}: استُبدلت ${redeem} نقطة بخصم ${money(redeem * loyalty.value_fils)}.`
+        : p.discount_pct > 0 ? `المريض ${p.name}: طُبّق خصمه الثابت ${p.discount_pct}%.` : `المريض ${p.name}: ستدخل الفاتورة في سجله.`, 'info');
+    };
+    const pick = (p) => {
+      // له نقاط والولاء مفعّل: يُسأل هل يستبدلها.
+      if (!loyalty.enabled || !(p.points > 0) || !loyalty.value_fils) return apply(p, 0);
+      const total = refreshTotals().total_fils;
+      const max = Math.min(p.points, Math.floor(total / loyalty.value_fils));
+      const input = h('input', { type: 'number', min: 0, max, value: 0, class: 'num', style: 'width:110px' });
+      setChildren(results,
+        h('p', {}, h('b', {}, p.name), ` رصيده ${p.points} نقطة، وقيمة النقطة ${money(loyalty.value_fils)}. الحد الممكن استبداله في هذه الفاتورة ${max} نقطة.`),
+        h('div', { class: 'rep-filters' }, h('label', {}, 'نقاط تُستبدل الآن: '), input,
+          h('button', { class: 'btn primary', type: 'button', onclick: () => apply(p, Math.min(max, Math.max(0, Math.round(Number(input.value) || 0)))) }, 'متابعة'),
+          h('button', { class: 'btn', type: 'button', onclick: () => apply(p, 0) }, 'بلا استبدال')));
     };
     const load = async () => {
       const rows = await api.get(`/api/patients?q=${encodeURIComponent(search.value.trim())}`).catch((err) => { toast(err.message, 'error'); return []; });
@@ -316,7 +333,7 @@ export async function salesPage(view) {
     search.oninput = () => { clearTimeout(timer); timer = setTimeout(load, 250); };
     const dialog = h('dialog', { class: 'ask', style: 'width:min(560px,95vw)' }, h('h3', {}, 'اختيار مريض'), search, results,
       h('div', { class: 'actions' },
-        tab().patient ? h('button', { class: 'btn', type: 'button', onclick: () => { const t = tab(); t.patient = null; t.party = ''; dialog.close(); draw(); } }, 'إزالة المريض من الفاتورة') : null,
+        tab().patient ? h('button', { class: 'btn', type: 'button', onclick: () => { const t = tab(); t.patient = null; t.party = ''; if (t.redeem) { t.redeem = 0; t.discountValue = ''; } dialog.close(); draw(); } }, 'إزالة المريض من الفاتورة') : null,
         h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'إغلاق')));
     dialog.addEventListener('close', () => dialog.remove());
     document.body.append(dialog);

@@ -23,6 +23,7 @@ const SESSION_DAYS = 14;
 export function requiredPermission(method, path) {
   const write = method !== 'GET';
   if (path.startsWith('/api/users')) return 'users';
+  if (path.startsWith('/api/backup')) return 'definitions';
   if (path.startsWith('/api/import') || path.startsWith('/api/settings') || path.startsWith('/api/taxes')) return write ? 'definitions' : null;
   if (/^\/api\/(categories|shelves|scientific-names|suppliers)/.test(path)) return write ? 'definitions' : null;
   if (path.startsWith('/api/stocktake')) return 'stocktake';
@@ -32,7 +33,8 @@ export function requiredPermission(method, path) {
   if (path.startsWith('/api/sale-returns') || path.startsWith('/api/stock-vouchers')) return 'returns';
   if (path.startsWith('/api/documents')) return method === 'DELETE' ? 'docs_delete' : null;
   if (path.startsWith('/api/cash') || path.startsWith('/api/accounts') || path.startsWith('/api/cheques')) return 'cash';
-  if (path.startsWith('/api/insurance') || path.startsWith('/api/patients')) return write ? 'insurance' : null;
+  if (path.startsWith('/api/insurance') || path.startsWith('/api/patients') || path.startsWith('/api/loyalty')) return write ? 'insurance' : null;
+  if (path.startsWith('/api/retail-items')) return write ? 'items_edit' : null;
   if (path.startsWith('/api/jofotara/settings')) return write ? 'definitions' : null;
   if (path.startsWith('/api/jofotara')) return 'sales';
   if (path.startsWith('/api/accounting')) return 'accounting';

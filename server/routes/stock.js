@@ -107,4 +107,68 @@ export function registerStock(router, db) {
     });
     return { applied: true, count, sample };
   });
+
+  // ---------- دمج الموردين المكررين ----------
+  // تطبيع الاسم لاكتشاف المكرر: بلا نقاط ومسافات و«ال» التعريف، وتوحيد الألف والتاء المربوطة والياء.
+  const norm = (name) => String(name).toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[^\p{L}\p{N}]/gu, '').replace(/^ال/, '').replace(/(شركه|مستودع|ادويه|مؤسسه)/g, (m) => m);
+  router.get('/api/suppliers/duplicates', () => {
+    const rows = db.prepare(`SELECT s.id, s.name, (SELECT COUNT(*) FROM items WHERE supplier_id = s.id) AS items, (SELECT COUNT(*) FROM documents WHERE supplier_id = s.id) AS docs FROM suppliers s ORDER BY s.name`).all();
+    const groups = new Map();
+    for (const r of rows) { const k = norm(r.name); if (k) groups.set(k, [...(groups.get(k) || []), r]); }
+    return [...groups.values()].filter((g) => g.length > 1);
+  });
+
+  router.post('/api/suppliers/:id/merge', async ({ req, params }) => {
+    const fromId = intParam(params.id);
+    const intoId = Number((await readJson(req)).into_id);
+    const get = (id) => db.prepare('SELECT id, name FROM suppliers WHERE id = ?').get(id);
+    const from = get(fromId);
+    const into = get(intoId);
+    if (!from || !into) throw notFound('المورد غير موجود');
+    if (fromId === intoId) throw bad('اختر مورداً آخر للدمج فيه.');
+    // رقم فاتورة المورد لا يتكرر لمورد واحد: إن تكرر بين الاثنين يتعذر الدمج حتى يُصحَّح.
+    const clash = db.prepare(`SELECT a.ref_no FROM documents a JOIN documents b ON b.ref_no = a.ref_no WHERE a.supplier_id = ? AND b.supplier_id = ? AND a.type = 'purchase' AND b.type = 'purchase'
+                              AND a.status = 'posted' AND b.status = 'posted' AND a.legacy = 0 AND b.legacy = 0 AND a.ref_no IS NOT NULL LIMIT 1`).get(fromId, intoId);
+    if (clash) throw bad(`للموردَين فاتورة بالرقم نفسه (${clash.ref_no}). صحّح رقم إحداهما ثم ادمج.`);
+    tx(db, () => {
+      for (const t of ['items', 'documents', 'cash_vouchers', 'cheques']) db.prepare(`UPDATE ${t} SET supplier_id = ? WHERE supplier_id = ?`).run(intoId, fromId);
+      const open = db.prepare("SELECT COALESCE(SUM(amount_fils), 0) AS v, MIN(as_of) AS d FROM account_openings WHERE kind = 'supplier' AND supplier_id IN (?, ?)").get(fromId, intoId);
+      db.prepare("DELETE FROM account_openings WHERE kind = 'supplier' AND supplier_id IN (?, ?)").run(fromId, intoId);
+      if (open.v) db.prepare("INSERT INTO account_openings (kind, supplier_id, amount_fils, as_of) VALUES ('supplier', ?, ?, ?)").run(intoId, open.v, open.d);
+      db.prepare('DELETE FROM suppliers WHERE id = ?').run(fromId);
+      audit(db, { entity: 'suppliers', entityId: intoId, action: 'merge', before: from, after: into });
+    });
+    return { ok: true, into_id: intoId, name: into.name };
+  });
+
+  // ---------- تعديل التجزئة بالجملة ----------
+  router.get('/api/retail-items', ({ query }) => {
+    const q = `%${(query.get('q') || '').trim()}%`;
+    const supplier = Number(query.get('supplier_id')) || 0;
+    const missing = query.get('missing') === '1';
+    return db.prepare(
+      `SELECT i.id, i.name, i.sale_fils, i.strips_per_box, i.pills_per_strip, i.strip_fils, i.pill_fils, i.retail_unit_unknown,
+              COALESCE((SELECT SUM(qty_base) FROM lots WHERE item_id = i.id), 0) AS qty_base
+       FROM items i WHERE i.is_active = 1 AND (i.strips_per_box > 1 OR i.pills_per_strip > 1) AND i.name LIKE ? AND (? = 0 OR i.supplier_id = ?)
+         AND (? = 0 OR (i.strips_per_box > 1 AND COALESCE(i.strip_fils, 0) = 0) OR (i.pills_per_strip > 1 AND COALESCE(i.pill_fils, 0) = 0))
+       ORDER BY qty_base > 0 DESC, i.name LIMIT 300`).all(q, supplier, supplier, missing ? 1 : 0);
+  });
+
+  router.post('/api/retail-items', async ({ req }) => {
+    const rows = (await readJson(req)).rows;
+    if (!Array.isArray(rows) || !rows.length) throw bad('لا تعديلات للحفظ.');
+    const upd = db.prepare('UPDATE items SET strip_fils = ?, pill_fils = ? WHERE id = ?');
+    const n = tx(db, () => {
+      let count = 0;
+      for (const r of rows.slice(0, 2000)) {
+        const strip = Math.round(Number(r.strip_fils) || 0);
+        const pill = Math.round(Number(r.pill_fils) || 0);
+        if (strip < 0 || pill < 0) throw bad('سعر التجزئة لا يكون سالباً');
+        count += upd.run(strip || null, pill || null, Number(r.id)).changes;
+      }
+      audit(db, { entity: 'items', action: 'bulk-retail', after: { count } });
+      return count;
+    });
+    return { ok: true, count: n };
+  });
 }
