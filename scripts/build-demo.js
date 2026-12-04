@@ -1,38 +1,54 @@
 // يبني نسخة تجريبية في صفحة واحدة بلا خادم: node scripts/build-demo.js [مسار الإخراج]
-// الواجهة نفسها، مع استبدال الاتصال بالخادم ببيانات تجريبية في المتصفح.
+// الواجهة نفسها، مع استبدال الاتصال بالخادم ببيانات تجريبية في المتصفح (scripts/demo-api.js).
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = process.argv[2] || join(root, 'dist', 'demo.html');
 const read = (p) => readFileSync(join(root, p), 'utf8');
 
-// ترتيب الملفات حسب الاعتماد. تُحذف جمل import وكلمة export لأن الكل يصبح ملفاً واحداً.
+// الملفات بترتيب الاعتماد. كل ملف يُغلَّف في نطاقه الخاص حتى لا تتصادم الأسماء،
+// وتُحوَّل جمل import و export إلى قراءة وكتابة في سجل واحد للوحدات.
+// [المسار الفعلي، المسار الذي تستورده به بقية الملفات]
 const modules = [
-  'public/js/pricing.js', 'public/js/ui.js', 'scripts/demo-api.js',
-  'public/js/pages/item-card.js', 'public/js/pages/items.js', 'public/js/pages/definitions.js', 'public/js/app.js',
+  ['public/js/pricing.js'], ['public/js/docs-calc.js'], ['public/js/ui.js'],
+  ['scripts/demo-api.js', 'public/js/api.js'],
+  ['public/js/item-picker.js'], ['public/js/pages/item-card.js'], ['public/js/pages/items.js'],
+  ['public/js/pages/definitions.js'], ['public/js/pages/documents.js'], ['public/js/pages/purchases.js'],
+  ['public/js/pages/sales.js'], ['public/js/app.js'],
 ];
-const script = modules
-  .map((p) => read(p).replace(/^import [^;]+;\n/gm, '').replace(/^export /gm, ''))
-  .join('\n');
-if (/^\s*import\s/m.test(script)) throw new Error('بقيت جملة import بعد الدمج');
+
+function wrap([file, alias = file]) {
+  const names = [];
+  const code = read(file)
+    .replace(/^import \{([^}]*)\} from '([^']+)';\n/gm, (_, list, from) => {
+      let key = posix.normalize(posix.join(posix.dirname(file), from));
+      if (key === 'public/js/api.js' || key.endsWith('/api.js')) key = 'public/js/api.js';
+      return `const {${list}} = __m[${JSON.stringify(key)}];\n`;
+    })
+    .replace(/^export (async function|function|const|let|class) ([A-Za-z_$][\w$]*)/gm, (_, kind, name) => {
+      names.push(name);
+      return `${kind} ${name}`;
+    });
+  if (/^\s*(import|export)\s/m.test(code)) throw new Error(`بقيت جملة import أو export في ${file}`);
+  return `__m[${JSON.stringify(alias)}] = await (async () => {\n${code}\nreturn { ${names.join(', ')} };\n})();`;
+}
+
+const script = `const __m = {};\n${modules.map(wrap).join('\n')}`;
 
 const banner = `
   <div class="demo-bar">نسخة تجريبية للمعاينة. ما تدخله يُحفظ في متصفحك فقط ولا يصل إلى البرنامج الفعلي.
     <button class="btn small" id="demo-reset" type="button">إعادة البيانات الأصلية</button></div>`;
 const bannerCss = `
 .demo-bar { background: var(--amber-soft); color: var(--amber); border-bottom: 1px solid #ecd9a8; padding: 6px 16px;
-  display: flex; align-items: center; gap: 12px; justify-content: center; font-size: 13px; }
-.side { top: 0; }`;
+  display: flex; align-items: center; gap: 12px; justify-content: center; font-size: 13px; }`;
 const bannerJs = `
 document.getElementById('demo-reset').addEventListener('click', async () => {
-  const ok = await confirmDialog({ title: 'إعادة البيانات الأصلية', message: 'ستُحذف كل تعديلاتك في النسخة التجريبية.', confirmLabel: 'إعادة البيانات', danger: true });
+  const ok = await __m['public/js/ui.js'].confirmDialog({ title: 'إعادة البيانات الأصلية', message: 'ستُحذف كل تعديلاتك وفواتيرك في النسخة التجريبية.', confirmLabel: 'إعادة البيانات', danger: true });
   if (!ok) return;
-  await resetDemo();
-  await refreshLookups();
-  showPharmacyName();
-  render();
+  await __m['public/js/api.js'].resetDemo();
+  location.reload();
 });`;
 
 const html = read('public/index.html')

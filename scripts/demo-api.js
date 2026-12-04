@@ -1,5 +1,6 @@
 // بديل عن الخادم للنسخة التجريبية: نفس مسارات API لكن البيانات في المتصفح فقط.
 // يُدمج في صفحة واحدة عبر scripts/build-demo.js ولا يُستخدم في البرنامج الفعلي.
+import { calcPurchase, calcSale, parseSaleQty, formatSaleQty } from '../public/js/docs-calc.js';
 
 export class ApiError extends Error {
   constructor(message, field = null, status = 400) {
@@ -9,7 +10,7 @@ export class ApiError extends Error {
   }
 }
 
-const STORE_KEY = 'pharmacy-demo-v2';
+const STORE_KEY = 'pharmacy-demo-v3';
 const fail = (message, field = null) => { throw new ApiError(message, field); };
 
 function seed() {
@@ -119,6 +120,8 @@ const ready = (async () => {
     db = null;
   }
   if (!db) db = await freshData();
+  db.docs ||= [];
+  db.seq ||= {};
 })();
 function persist() {
   try {
@@ -268,6 +271,19 @@ function handle(method, path, body = {}) {
     return row;
   }
 
+  if (head === 'purchases' && method === 'POST') return savePurchase(body);
+  if (head === 'sales' && second === 'today') return salesToday();
+  if (head === 'sales' && method === 'POST') return saveSale(body);
+  if (head === 'documents') {
+    if (second) return db.docs.find((d) => d.id === id) || fail('المستند غير موجود');
+    return listDocuments(url.searchParams);
+  }
+  if (head === 'items' && second === 'by-code') {
+    const code = decodeURIComponent(third);
+    const found = db.items.find((i) => i.code === code || i.barcodes.includes(code)) || fail('لا توجد مادة بهذا الكود');
+    return fullItem(found.id);
+  }
+
   if (head === 'items') {
     if (second === 'summary') {
       const ctx = context();
@@ -329,6 +345,172 @@ function handle(method, path, body = {}) {
     return fullItem(id);
   }
   fail('المسار غير موجود');
+}
+
+// ---------- المستندات (نسخة مبسطة من منطق الخادم) ----------
+const DOC_PREFIX = { purchase: 'PUR', stock_in: 'IN', sale: 'SAL' };
+const DOC_LABEL = { purchase: 'فاتورة مشتريات', stock_in: 'سند إدخال', sale: 'فاتورة مبيعات' };
+const isoToday = () => new Date().toISOString().slice(0, 10);
+const taxOf = (item) => db.taxes.find((t) => t.id === item.tax_id).rate_pct;
+
+function nextDocNumber(type) {
+  const seq = (db.seq[type] || 0) + 1;
+  db.seq[type] = seq;
+  return `${DOC_PREFIX[type]}-${String(seq).padStart(6, '0')}`;
+}
+
+function toBase(text, item, label, n, allowZero = false) {
+  if (allowZero && (!text || Number(text) === 0)) return 0;
+  const q = parseSaleQty(text) || fail(`السطر ${n}: ${label} غير صحيحة`);
+  if (q.units >= perBox(item)) fail(`السطر ${n}: ${label} ${text} تتجاوز وحدات العلبة (${perBox(item)})`);
+  return q.boxes * perBox(item) + q.units;
+}
+
+function savePurchase(body) {
+  const type = body.type === 'stock_in' ? 'stock_in' : 'purchase';
+  const supplierId = Number(body.supplier_id) || null;
+  if (type === 'purchase' && !supplierId) fail('اختر المورد', 'supplier_id');
+  const refNo = String(body.ref_no ?? '').trim() || null;
+  if (type === 'purchase' && !refNo) fail('اكتب رقم فاتورة المورد', 'ref_no');
+  const kind = type === 'stock_in' ? (body.stock_in_kind === 'loan' ? 'loan' : 'purchase') : null;
+  if (kind === 'loan' && !supplierId) fail('اختر الصيدلية أو الجهة المُعيرة', 'supplier_id');
+  const payMode = kind === 'loan' ? 'loan' : body.pay_mode === 'credit' ? 'credit' : 'cash';
+  if (payMode === 'credit' && !supplierId) fail('الشراء بالذمم يحتاج مورداً', 'supplier_id');
+  if (!body.lines?.length) fail('أضف مادة واحدة على الأقل');
+  if (type === 'purchase') {
+    const dup = db.docs.find((d) => d.type === 'purchase' && d.supplier_id === supplierId && d.ref_no === refNo);
+    if (dup) fail(`رقم الفاتورة ${refNo} مسجّل لهذا المورد في السند ${dup.number}`, 'ref_no');
+  }
+  const lines = body.lines.map((raw, i) => {
+    const n = i + 1;
+    const item = db.items.find((x) => x.id === Number(raw.item_id)) || fail(`السطر ${n}: المادة غير موجودة`);
+    if (!(raw.sale_fils > 0)) fail(`السطر ${n}: اكتب سعر البيع`);
+    if (item.has_expiry && !raw.expiry) fail(`السطر ${n}: اكتب تاريخ انتهاء «${item.name}»`);
+    return {
+      item, qtyBase: toBase(raw.qty, item, 'الكمية', n), bonusBase: toBase(raw.bonus, item, 'البونص', n, true),
+      cost: raw.cost_fils || 0, sale: raw.sale_fils, expiry: raw.expiry || null,
+      discount_pct: Number(raw.discount_pct) || 0, discount_kind: raw.discount_kind === 'plain' ? 'plain' : 'bonus',
+      tax_pct: type === 'purchase' ? taxOf(item) : 0,
+    };
+  });
+  const calc = calcPurchase({
+    lines: lines.map((l) => ({ qty: l.qtyBase / perBox(l.item), bonus: l.bonusBase / perBox(l.item), cost_fils: l.cost, discount_pct: l.discount_pct, discount_kind: l.discount_kind, tax_pct: l.tax_pct })),
+    discount: body.discount,
+  });
+  const doc = {
+    id: db.nextId++, type, type_label: DOC_LABEL[type], number: nextDocNumber(type), doc_date: body.doc_date || isoToday(),
+    supplier_id: supplierId, supplier_name: nameOf('suppliers', supplierId), party_name: null, ref_no: refNo, pay_mode: payMode,
+    due_date: null, stock_in_kind: kind, notes: String(body.notes ?? '').trim() || null, cost_fils: 0, payments: [],
+    gross_fils: calc.gross_fils, line_discount_fils: calc.line_discount_fils, invoice_discount_fils: calc.invoice_discount_fils,
+    net_fils: calc.net_fils, tax_fils: calc.tax_fils, total_fils: calc.total_fils,
+    lines: lines.map((l, i) => {
+      const c = calc.lines[i];
+      const added = l.qtyBase + l.bonusBase;
+      const lot = db.lots.find((x) => x.item_id === l.item.id && x.expiry === l.expiry && x.sale_fils === l.sale);
+      if (lot) {
+        lot.cost_fils = lot.qty_base > 0 ? Math.round((lot.cost_fils * lot.qty_base + c.unit_cost_fils * added) / (lot.qty_base + added)) : c.unit_cost_fils;
+        lot.qty_base += added;
+      } else {
+        db.lots.push({ id: db.nextId++, item_id: l.item.id, expiry: l.expiry, cost_fils: c.unit_cost_fils, sale_fils: l.sale, qty_base: added });
+      }
+      Object.assign(l.item, { cost_fils: l.cost, sale_fils: l.sale });
+      if (supplierId && !l.item.supplier_id) l.item.supplier_id = supplierId;
+      return {
+        line_no: i + 1, item_id: l.item.id, item_name: l.item.name, expiry: l.expiry, qty_base: l.qtyBase, bonus_base: l.bonusBase,
+        qty_text: stockText(l.qtyBase, perBox(l.item)), unit: null, price_fils: l.cost, sale_fils: l.sale, discount_pct: l.discount_pct,
+        gross_fils: c.gross_fils, net_fils: c.net_fils, tax_fils: c.tax_fils, total_fils: c.total_fils,
+      };
+    }),
+  };
+  db.docs.push(doc);
+  return doc;
+}
+
+function saveSale(body) {
+  if (!body.lines?.length) fail('الفاتورة فارغة. أضف مادة أولاً.');
+  const now = isoToday();
+  const lines = body.lines.map((raw, i) => {
+    const n = i + 1;
+    const item = db.items.find((x) => x.id === Number(raw.item_id)) || fail(`السطر ${n}: المادة غير موجودة`);
+    if (!item.is_active) fail(`«${item.name}» مادة موقوفة`);
+    const lot = db.lots.find((x) => x.id === Number(raw.lot_id) && x.item_id === item.id) || fail(`السطر ${n}: اختر تشغيلة «${item.name}»`);
+    if (lot.expiry && lot.expiry < now) fail(`«${item.name}» منتهية الصلاحية (${lot.expiry}) ولا تُباع`);
+    const q = parseSaleQty(raw.qty) || fail(`السطر ${n}: الكمية غير صحيحة`);
+    const strips = Math.max(1, item.strips_per_box);
+    const pills = Math.max(1, item.pills_per_strip);
+    let unit = null;
+    let unitPrice = null;
+    let unitBase = 0;
+    if (q.units > 0) {
+      if (strips > 1 && pills > 1) unit = raw.unit === 'strip' ? 'strip' : 'pill';
+      else if (pills > 1) unit = 'pill';
+      else if (strips > 1) unit = 'strip';
+      else fail(`«${item.name}» لا تُباع بالتجزئة. عرّف وحداتها في بطاقة المادة.`);
+      unitPrice = unit === 'strip' ? item.strip_fils : item.pill_fils;
+      unitBase = unit === 'strip' ? pills : 1;
+      if (q.units >= (unit === 'strip' ? strips : strips * pills)) fail(`السطر ${n}: الوحدات تساوي علبة أو أكثر. اكتبها علباً.`);
+      if (!unitPrice) fail(`«${item.name}» بلا سعر ${unit === 'strip' ? 'شريط' : 'حبة'}. حدده في بطاقة المادة.`);
+    }
+    const offer = item.offer_fils && item.offer_from <= now && item.offer_to >= now ? item.offer_fils : null;
+    return { item, lot, q, unit, qtyBase: q.boxes * strips * pills + q.units * unitBase, box_fils: offer ?? lot.sale_fils, unit_fils: unitPrice, discount_pct: Number(raw.discount_pct) || 0, tax_pct: taxOf(item) };
+  });
+  const calc = calcSale({
+    lines: lines.map((l) => ({ boxes: l.q.boxes, units: l.q.units, box_fils: l.box_fils, unit_fils: l.unit_fils, discount_pct: l.discount_pct, tax_pct: l.tax_pct })),
+    discount: body.discount,
+  });
+  const partyName = String(body.party_name ?? '').trim() || null;
+  const payments = body.payments?.length ? body.payments : [{ method: 'cash', amount_fils: calc.total_fils }];
+  const paid = payments.reduce((sum, p) => sum + p.amount_fils, 0);
+  if (paid !== calc.total_fils) fail(`مجموع الدفعات ${(paid / 1000).toFixed(3)} لا يساوي قيمة الفاتورة ${(calc.total_fils / 1000).toFixed(3)}`, 'payments');
+  if (payments.some((p) => p.method === 'credit') && !partyName) fail('البيع بالذمم يحتاج اسم الحساب', 'party_name');
+  const wanted = new Map();
+  for (const l of lines) wanted.set(l.lot, (wanted.get(l.lot) || 0) + l.qtyBase);
+  for (const [lot, qty] of wanted) {
+    if (lot.qty_base < qty) {
+      const item = db.items.find((x) => x.id === lot.item_id);
+      fail(`رصيد «${item.name}» في هذه التشغيلة ${stockText(lot.qty_base, perBox(item))} لا يكفي`);
+    }
+  }
+  const costs = lines.map((l) => Math.round((l.lot.cost_fils * l.qtyBase) / perBox(l.item)));
+  for (const l of lines) l.lot.qty_base -= l.qtyBase;
+  const doc = {
+    id: db.nextId++, type: 'sale', type_label: DOC_LABEL.sale, number: nextDocNumber('sale'), doc_date: now, supplier_id: null, supplier_name: null,
+    party_name: partyName, ref_no: null, pay_mode: payments.length > 1 ? 'split' : payments[0].method, due_date: null, stock_in_kind: null,
+    notes: null, gross_fils: calc.gross_fils, line_discount_fils: calc.line_discount_fils, invoice_discount_fils: calc.invoice_discount_fils,
+    net_fils: calc.total_fils - calc.tax_fils, tax_fils: calc.tax_fils, total_fils: calc.total_fils, cost_fils: costs.reduce((a, b) => a + b, 0), payments,
+    lines: lines.map((l, i) => ({
+      line_no: i + 1, item_id: l.item.id, item_name: l.item.name, expiry: l.lot.expiry, qty_base: l.qtyBase, bonus_base: 0, qty_text: formatSaleQty(l.q),
+      unit: l.unit, price_fils: l.box_fils, unit_price_fils: l.unit_fils, discount_pct: l.discount_pct, gross_fils: calc.lines[i].gross_fils,
+      net_fils: calc.lines[i].net_fils, tax_fils: calc.lines[i].tax_fils, total_fils: calc.lines[i].total_fils, cost_fils: costs[i],
+    })),
+  };
+  db.docs.push(doc);
+  return doc;
+}
+
+function listDocuments(params) {
+  const types = (params.get('type') || '').split(',').filter(Boolean);
+  const q = (params.get('q') || '').trim().toLowerCase();
+  const from = params.get('from');
+  const to = params.get('to');
+  const rows = db.docs.filter((d) =>
+    (!types.length || types.includes(d.type)) && (!from || d.doc_date >= from) && (!to || d.doc_date <= to) &&
+    (!q || [d.number, d.ref_no, d.supplier_name, d.party_name].some((v) => v && String(v).toLowerCase().includes(q))))
+    .sort((a, b) => b.id - a.id);
+  const limit = Number(params.get('limit')) || 50;
+  const offset = Number(params.get('offset')) || 0;
+  return {
+    total: rows.length, total_fils: rows.reduce((sum, d) => sum + d.total_fils, 0), limit, offset,
+    rows: rows.slice(offset, offset + limit).map((d) => ({ ...d, line_count: d.lines.length, lines: undefined })),
+  };
+}
+
+function salesToday() {
+  const now = isoToday();
+  const docs = db.docs.filter((d) => d.type === 'sale' && d.doc_date === now);
+  const by = {};
+  for (const d of docs) for (const p of d.payments) by[p.method] = (by[p.method] || 0) + p.amount_fils;
+  return { date: now, count: docs.length, total_fils: docs.reduce((sum, d) => sum + d.total_fils, 0), methods: Object.entries(by).map(([method, amount_fils]) => ({ method, amount_fils })) };
 }
 
 async function request(method, path, body) {
