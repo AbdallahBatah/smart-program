@@ -1,3 +1,4 @@
+import { currentUserName } from './context.js';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -95,6 +96,7 @@ export function openDb(path = process.env.DB_PATH || join(here, '..', 'data', 'p
   if (version() < 4) migrateToV4(db);
   if (version() < 5) runScript(db, readFileSync(join(here, 'migrations', '005-vouchers.sql'), 'utf8'), 5);
   if (version() < 6) runScript(db, readFileSync(join(here, 'migrations', '006-cash.sql'), 'utf8'), 6);
+  if (version() < 7) runScript(db, readFileSync(join(here, 'migrations', '007-users.sql'), 'utf8'), 7);
   return db;
 }
 
@@ -122,7 +124,7 @@ export function setSetting(db, key, value) {
   ).run(key, String(value));
 }
 
-export function audit(db, { user = null, entity, entityId = null, action, before = null, after = null }) {
+export function audit(db, { user = currentUserName(), entity, entityId = null, action, before = null, after = null }) {
   db.prepare(
     'INSERT INTO audit_log (user_name, entity, entity_id, action, before_json, after_json) VALUES (?, ?, ?, ?, ?, ?)'
   ).run(

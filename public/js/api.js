@@ -24,6 +24,8 @@ async function request(method, path, body) {
   } catch {
     /* رد بلا محتوى */
   }
+  // انتهت الجلسة: العودة إلى شاشة الدخول.
+  if (res.status === 401 && !['/api/login', '/api/me'].includes(path) && !window.__reloading) { window.__reloading = true; location.reload(); }
   if (!res.ok) throw new ApiError(data?.error || 'حدث خطأ غير متوقع', data?.field, res.status);
   return data;
 }

@@ -1,3 +1,4 @@
+import { currentUserName } from './context.js';
 import { createReadStream, statSync } from 'node:fs';
 import { extname, join, normalize, sep } from 'node:path';
 
@@ -62,11 +63,16 @@ export async function readJson(req, limit = 1_000_000) {
     chunks.push(chunk);
   }
   if (!chunks.length) return {};
+  let data;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } catch {
     throw bad('صيغة البيانات غير صحيحة');
   }
+  // اسم المستخدم على المستندات يأتي من الدخول، لا مما يرسله المتصفح.
+  const user = currentUserName();
+  if (user && data && typeof data === 'object' && !Array.isArray(data)) data.user_name = user;
+  return data;
 }
 
 export function sendJson(res, status, body) {

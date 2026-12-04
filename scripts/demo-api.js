@@ -275,6 +275,7 @@ function handle(method, path, body = {}) {
   }
 
   if (head === 'alerts') return systemAlerts();
+  if (head === 'me') return { has_users: false, user: null, permissions: {}, roles: {} };
   if (head === 'dashboard') return dashboard();
   if (head === 'cash') fail('الصندوق وسندات القبض والصرف وإغلاق الوردية تعمل في البرنامج الفعلي على Replit، وليست في النسخة التجريبية.');
   if (head === 'stocktake' || (head === 'items' && (second === 'bulk-price' || third === 'merge'))) fail('الجرد والدمج وتعديل الأسعار بالجملة تعمل في البرنامج الفعلي على Replit، وليست في النسخة التجريبية.');

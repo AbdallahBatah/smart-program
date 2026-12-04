@@ -11,6 +11,10 @@ import { reportsPage } from './pages/reports.js';
 import { stocktakePage } from './pages/stocktake.js';
 import { cashPage } from './pages/cash.js';
 import { icon, autoIcons, NAV_ICONS } from './icons.js';
+import { session, can, loadSession, loginScreen } from './auth-ui.js';
+
+// الصلاحية المطلوبة لكل شاشة.
+const ROUTE_PERM = { assistant: 'reports', sales: 'sales', purchases: 'purchases', returns: 'returns', cash: 'cash', stocktake: 'stocktake', reports: 'reports' };
 import { openHelp } from './help.js';
 import { api } from './api.js';
 import { notifications, onNotification } from './ui.js';
@@ -40,7 +44,8 @@ function showPharmacyName() {
 
 async function render() {
   let route = (location.hash.replace(/^#\/?/, '') || HOME).split('/')[0];
-  if (!routes[route]) route = HOME;
+  const allowed = (r) => (r === 'definitions' ? can('definitions') || can('users') : can(ROUTE_PERM[r]));
+  if (!routes[route] || !allowed(route)) route = ['sales', ...Object.keys(routes)].find((r) => allowed(r) && r !== 'definitions') || 'items';
   const page = routes[route];
   currentRoute = route;
   refreshAlerts();
@@ -103,6 +108,11 @@ function openAlerts() {
 
 async function boot() {
   try {
+    await loadSession();
+    if (session.has_users && !session.user) {
+      // الإعدادات العامة (الاسم والشعار) لا تُحمَّل قبل الدخول.
+      return loginScreen();
+    }
     await refreshLookups();
   } catch (err) {
     setChildren(view, 
@@ -114,6 +124,12 @@ async function boot() {
     return;
   }
   showPharmacyName();
+  // إخفاء الشاشات التي لا يملك المستخدم صلاحيتها، وإظهار اسمه وزر الخروج.
+  document.querySelectorAll('.nav a').forEach((a) => { a.hidden = !can(ROUTE_PERM[a.dataset.route]) || (a.dataset.route === 'definitions' && !can('definitions') && !can('users')); });
+  if (session.user) {
+    document.querySelector('.side-tools').append(h('button', { class: 'side-btn', type: 'button', title: 'تسجيل الخروج', onclick: async () => { await api.post('/api/logout'); location.reload(); } },
+      icon('undo'), `خروج (${session.user.name})`));
+  }
   tickClock();
   setInterval(tickClock, 60_000);
   window.addEventListener('hashchange', render);

@@ -1,0 +1,163 @@
+// المستخدمون والدخول والصلاحيات.
+// ما دام لا يوجد أي مستخدم فالبرنامج مفتوح (وضع الإعداد). بعد إنشاء أول مدير يصبح الدخول إلزامياً لكل شيء.
+import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { audit, getSetting } from './db.js';
+import { bad, HttpError, intParam, notFound, readJson } from './http.js';
+import { currentUser } from './context.js';
+
+export const PERMISSIONS = {
+  sales: 'البيع', purchases: 'المشتريات وسندات الإدخال', returns: 'المرتجعات وسندات الإخراج والإتلاف', docs_delete: 'حذف المستندات',
+  items_edit: 'تعديل المواد والأسعار', stocktake: 'الجرد', cash: 'الصندوق وإغلاق الوردية', reports: 'التقارير ولوحة المؤشرات (تُظهر الكلفة والربح)',
+  ai: 'المساعد الذكي', definitions: 'التعريفات والإعدادات ونقل البيانات', users: 'إدارة المستخدمين',
+};
+export const ROLES = {
+  admin: { label: 'مدير', permissions: Object.keys(PERMISSIONS) },
+  pharmacist: { label: 'صيدلاني', permissions: ['sales', 'purchases', 'returns', 'items_edit', 'stocktake', 'cash', 'ai'] },
+  cashier: { label: 'كاشير', permissions: ['sales', 'cash'] },
+};
+
+const hash = (password, salt) => scryptSync(password, salt, 32).toString('hex');
+const SESSION_DAYS = 14;
+
+// أي صلاحية يحتاجها الطلب. null = يكفي أن يكون داخلاً.
+export function requiredPermission(method, path) {
+  const write = method !== 'GET';
+  if (path.startsWith('/api/users')) return 'users';
+  if (path.startsWith('/api/import') || path.startsWith('/api/settings') || path.startsWith('/api/taxes')) return write ? 'definitions' : null;
+  if (/^\/api\/(categories|shelves|scientific-names|suppliers)/.test(path)) return write ? 'definitions' : null;
+  if (path.startsWith('/api/stocktake')) return 'stocktake';
+  if (path.startsWith('/api/items') || path.startsWith('/api/lots')) return write ? 'items_edit' : null;
+  if (path.startsWith('/api/sales')) return write ? 'sales' : null;
+  if (path.startsWith('/api/purchases')) return 'purchases';
+  if (path.startsWith('/api/sale-returns') || path.startsWith('/api/stock-vouchers')) return 'returns';
+  if (path.startsWith('/api/documents')) return method === 'DELETE' ? 'docs_delete' : null;
+  if (path.startsWith('/api/cash')) return 'cash';
+  if (path.startsWith('/api/reports') || path.startsWith('/api/dashboard')) return 'reports';
+  if (path.startsWith('/api/ai')) return 'ai';
+  return null;
+}
+
+const PUBLIC = ['/api/me', '/api/login', '/api/logout', '/api/setup'];
+const cookieOf = (req) => (String(req.headers.cookie || '').match(/(?:^|;\s*)sid=([a-f0-9]{64})/) || [])[1] || null;
+
+export function createAuth(db) {
+  const hasUsers = () => db.prepare('SELECT COUNT(*) AS n FROM users').get().n > 0;
+  const publicUser = (u) => u && { id: u.id, username: u.username, name: u.name, role: u.role, role_label: ROLES[u.role]?.label || u.role, is_active: !!u.is_active,
+    permissions: u.role === 'admin' ? Object.keys(PERMISSIONS) : JSON.parse(u.permissions_json || '[]') };
+
+  function userOf(req) {
+    const token = cookieOf(req);
+    if (!token) return null;
+    const row = db.prepare("SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > datetime('now') AND u.is_active = 1").get(token);
+    return publicUser(row);
+  }
+
+  // يتحقق من الدخول والصلاحية. يعيد المستخدم، أو null في وضع الإعداد.
+  function authorize(req, method, path) {
+    if (!hasUsers()) return null;
+    const user = userOf(req);
+    if (PUBLIC.includes(path)) return user;
+    if (!user) throw new HttpError(401, 'سجّل الدخول أولاً');
+    const need = requiredPermission(method, path);
+    if (need && !user.permissions.includes(need)) throw new HttpError(403, `لا تملك صلاحية «${PERMISSIONS[need]}». راجع المدير.`);
+    return user;
+  }
+
+  // قفل مؤقت بعد محاولات خاطئة متكررة.
+  const fails = new Map();
+  function startSession(res, req, userId) {
+    const token = randomBytes(32).toString('hex');
+    db.prepare("DELETE FROM sessions WHERE expires_at <= datetime('now')").run();
+    db.prepare(`INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, datetime('now', '+${SESSION_DAYS} days'))`).run(token, userId);
+    const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+    res.setHeader('Set-Cookie', `sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}${secure}`);
+  }
+  function cleanUser(body, { requirePassword }) {
+    const username = String(body.username ?? '').trim();
+    const name = String(body.name ?? '').trim();
+    const password = String(body.password ?? '');
+    if (!/^[A-Za-z0-9_.-]{3,30}$/.test(username)) throw bad('اسم الدخول 3 أحرف على الأقل، بالإنجليزية والأرقام فقط', 'username');
+    if (!name) throw bad('اكتب اسم المستخدم الظاهر', 'name');
+    if ((requirePassword || password) && password.length < 6) throw bad('كلمة المرور 6 خانات على الأقل', 'password');
+    const role = ROLES[body.role] ? body.role : 'pharmacist';
+    const permissions = Array.isArray(body.permissions) ? body.permissions.filter((p) => PERMISSIONS[p]) : ROLES[role].permissions;
+    return { username, name, password, role, permissions: role === 'admin' ? Object.keys(PERMISSIONS) : permissions };
+  }
+
+  function register(router) {
+    router.get('/api/me', ({ req }) => ({ has_users: hasUsers(), user: userOf(req),
+      brand: { name: getSetting(db, 'pharmacy_name', ''), logo: getSetting(db, 'pharmacy_logo', '') }, permissions: PERMISSIONS, roles: Object.fromEntries(Object.entries(ROLES).map(([k, r]) => [k, r])) }));
+
+    // إنشاء أول مدير. يعمل مرة واحدة فقط، ما دام لا يوجد مستخدمون.
+    router.post('/api/setup', async ({ req, res }) => {
+      if (hasUsers()) throw new HttpError(403, 'أُنشئ حساب المدير من قبل');
+      const u = cleanUser({ ...(await readJson(req)), role: 'admin' }, { requirePassword: true });
+      const salt = randomBytes(16).toString('hex');
+      const id = Number(db.prepare("INSERT INTO users (username, name, pass_hash, salt, role, permissions_json) VALUES (?, ?, ?, ?, 'admin', '[]')").run(u.username, u.name, hash(u.password, salt), salt).lastInsertRowid);
+      startSession(res, req, id);
+      audit(db, { user: u.name, entity: 'users', entityId: id, action: 'setup' });
+      return { ok: true };
+    });
+
+    router.post('/api/login', async ({ req, res }) => {
+      const body = await readJson(req);
+      const username = String(body.username ?? '').trim().toLowerCase();
+      const f = fails.get(username);
+      if (f && f.count >= 5 && Date.now() - f.at < 5 * 60_000) throw new HttpError(429, 'محاولات كثيرة خاطئة. انتظر 5 دقائق ثم حاول.');
+      const u = db.prepare('SELECT * FROM users WHERE username = ? AND is_active = 1').get(username);
+      const given = Buffer.from(hash(String(body.password ?? ''), u?.salt || 'x'), 'hex');
+      const ok = !!u && timingSafeEqual(given, Buffer.from(u.pass_hash, 'hex'));
+      if (!ok) {
+        fails.set(username, { count: f && Date.now() - f.at < 5 * 60_000 ? f.count + 1 : 1, at: Date.now() });
+        throw new HttpError(401, 'اسم الدخول أو كلمة المرور غير صحيحة');
+      }
+      fails.delete(username);
+      startSession(res, req, u.id);
+      return { user: publicUser(u) };
+    });
+
+    router.post('/api/logout', ({ req, res }) => {
+      const token = cookieOf(req);
+      if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+      res.setHeader('Set-Cookie', 'sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+      return { ok: true };
+    });
+
+    router.get('/api/users', () => db.prepare('SELECT * FROM users ORDER BY is_active DESC, name').all().map(publicUser));
+
+    router.post('/api/users', async ({ req }) => {
+      const u = cleanUser(await readJson(req), { requirePassword: true });
+      if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(u.username)) throw bad('اسم الدخول مستخدم', 'username');
+      const salt = randomBytes(16).toString('hex');
+      const id = Number(db.prepare('INSERT INTO users (username, name, pass_hash, salt, role, permissions_json) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(u.username, u.name, hash(u.password, salt), salt, u.role, JSON.stringify(u.permissions)).lastInsertRowid);
+      audit(db, { entity: 'users', entityId: id, action: 'create', after: { username: u.username, role: u.role } });
+      return publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id));
+    });
+
+    router.put('/api/users/:id', async ({ req, params }) => {
+      const id = intParam(params.id);
+      const old = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+      if (!old) throw notFound('المستخدم غير موجود');
+      const body = await readJson(req);
+      const u = cleanUser({ ...body, username: old.username }, { requirePassword: false });
+      const active = body.is_active === undefined ? old.is_active : body.is_active ? 1 : 0;
+      // لا يبقى البرنامج بلا مدير فعّال.
+      const otherAdmins = db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND is_active = 1 AND id <> ?").get(id).n;
+      if (old.role === 'admin' && (u.role !== 'admin' || !active) && !otherAdmins) throw bad('لا يمكن إيقاف آخر مدير أو تغيير دوره.');
+      db.prepare('UPDATE users SET name = ?, role = ?, permissions_json = ?, is_active = ? WHERE id = ?').run(u.name, u.role, JSON.stringify(u.permissions), active, id);
+      if (u.password) {
+        const salt = randomBytes(16).toString('hex');
+        db.prepare('UPDATE users SET pass_hash = ?, salt = ? WHERE id = ?').run(hash(u.password, salt), salt, id);
+        db.prepare('DELETE FROM sessions WHERE user_id = ? AND token <> ?').run(id, cookieOf(req) || '');
+      }
+      if (!active) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+      audit(db, { entity: 'users', entityId: id, action: 'update', after: { role: u.role, is_active: active, password_changed: !!u.password } });
+      return publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id));
+    });
+  }
+
+  return { authorize, register, hasUsers };
+}
+
+export { currentUser };

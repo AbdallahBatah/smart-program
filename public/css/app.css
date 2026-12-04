@@ -521,3 +521,13 @@ dialog.ask { border: 0; border-radius: 14px; box-shadow: 0 20px 60px rgba(7, 46,
 .label-code { font-size: 6.5pt; letter-spacing: .5px; } .label-foot { display: flex; justify-content: space-between; width: 100%; font-size: 8pt; gap: 6px; }
 .label-preview { display: grid; place-items: center; padding: 14px; background: var(--paper); border-radius: var(--radius); margin-top: 10px; }
 .label-preview .label { border: 1px solid var(--line-strong); zoom: 1.6; }
+
+/* الدخول والمستخدمون */
+.login { min-height: 100vh; display: grid; place-items: center; background: linear-gradient(160deg, #0c4a39, #072e24); padding: 20px; }
+.login-card { background: #fff; border-radius: 18px; padding: 34px 32px; width: min(380px, 100%); display: flex; flex-direction: column; gap: 12px; box-shadow: 0 30px 80px rgba(0, 0, 0, .35); text-align: center; }
+.login-card h1 { font-size: 21px; } .login-card label { display: flex; flex-direction: column; gap: 4px; text-align: start; font-size: 13px; color: var(--muted); }
+.login-card input { padding: 10px 12px; border: 1px solid var(--line-strong); font-size: 15px; } .login-card .btn { justify-content: center; padding: 11px; font-size: 15px; margin-top: 6px; }
+.login-logo { max-height: 90px; max-width: 70%; object-fit: contain; margin: 0 auto; }
+.login-mark { width: 62px; height: 62px; border-radius: 16px; margin: 0 auto; display: grid; place-items: center; background: var(--green-soft); color: var(--green); font-size: 40px; font-weight: 700; line-height: 1; }
+.perm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px 14px; margin: 10px 0; }
+.user-form { background: var(--paper); border-radius: var(--radius); padding: 14px; margin-top: 8px; }

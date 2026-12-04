@@ -12,6 +12,8 @@ import { registerImport } from './routes/import.js';
 import { registerReports } from './routes/reports.js';
 import { registerStock } from './routes/stock.js';
 import { registerCash } from './routes/cash.js';
+import { createAuth } from './auth.js';
+import { requestContext } from './context.js';
 import { timingSafeEqual } from 'node:crypto';
 
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -28,6 +30,8 @@ export function createApp(db = openDb(), aiOpts = {}) {
   registerReports(router, db);
   registerStock(router, db);
   registerCash(router, db);
+  const auth = createAuth(db);
+  auth.register(router);
 
   // حماية بكلمة مرور: إن وُضع APP_PASSWORD في إعدادات التشغيل (Secrets) يطلب المتصفح كلمة المرور قبل فتح أي صفحة أو بيانات.
   const password = (aiOpts.env || process.env).APP_PASSWORD || '';
@@ -50,7 +54,8 @@ export function createApp(db = openDb(), aiOpts = {}) {
       if (url.pathname.startsWith('/api/')) {
         const found = router.match(req.method, url.pathname);
         if (!found) throw new HttpError(404, 'المسار غير موجود');
-        const result = await found.handler({ req, params: found.params, query: url.searchParams });
+        const user = auth.authorize(req, req.method, url.pathname);
+        const result = await requestContext.run({ user }, () => found.handler({ req, res, params: found.params, query: url.searchParams }));
         return sendJson(res, 200, result);
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'الطريقة غير مسموحة');

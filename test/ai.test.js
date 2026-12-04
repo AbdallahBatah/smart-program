@@ -199,3 +199,44 @@ test('الصندوق: سندات القبض والصرف، الدرج، وإغل
   assert.equal(profit.find((r) => r.label === 'المصاريف').amount_fils, -2500);
   await close();
 });
+
+test('المستخدمون: إعداد المدير، الدخول، والصلاحيات', async () => {
+  const db = openDb(':memory:');
+  const { server } = createApp(db, { env: {} });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (method, path, body, cookie) => {
+    const res = await fetch(base + path, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return { status: res.status, body: await res.json(), cookie: (res.headers.get('set-cookie') || '').split(';')[0] };
+  };
+  try {
+    assert.equal((await call('GET', '/api/me')).body.has_users, false);
+    assert.equal((await call('GET', '/api/lookups')).status, 200); // وضع الإعداد: مفتوح
+    const setup = await call('POST', '/api/setup', { username: 'admin', name: 'المدير', password: 'secret1' });
+    assert.equal(setup.status, 200);
+    const admin = setup.cookie;
+    assert.equal((await call('POST', '/api/setup', { username: 'x12', name: 'x', password: 'secret1' })).status, 403);
+    assert.equal((await call('GET', '/api/lookups')).status, 401); // بعد الإعداد: الدخول إلزامي
+    assert.equal((await call('GET', '/api/lookups', null, admin)).status, 200);
+    const made = await call('POST', '/api/users', { username: 'cash1', name: 'كاشير', password: 'secret2', role: 'cashier' }, admin);
+    assert.deepEqual(made.body.permissions, ['sales', 'cash']);
+    assert.equal((await call('POST', '/api/login', { username: 'cash1', password: 'wrong' })).status, 401);
+    const login = await call('POST', '/api/login', { username: 'cash1', password: 'secret2' });
+    const cashier = login.cookie;
+    assert.equal((await call('GET', '/api/items', null, cashier)).status, 200);
+    assert.equal((await call('GET', '/api/reports', null, cashier)).status, 403);
+    assert.equal((await call('POST', '/api/suppliers', { name: 'م' }, cashier)).status, 403);
+    assert.equal((await call('GET', '/api/users', null, cashier)).status, 403);
+    // اسم المستخدم على السند يأتي من الدخول.
+    const v = await call('POST', '/api/cash/vouchers', { type: 'receipt', kind: 'other', amount_fils: 1000, user_name: 'منتحل' }, cashier);
+    assert.equal(v.status, 200);
+    assert.equal(db.prepare('SELECT user_name FROM audit_log ORDER BY id DESC LIMIT 1').get().user_name, 'كاشير');
+    assert.equal((await call('PUT', '/api/users/1', { name: 'المدير', role: 'cashier' }, admin)).status, 400); // آخر مدير
+    await call('PUT', `/api/users/${made.body.id}`, { name: 'كاشير', role: 'cashier', is_active: false }, admin);
+    assert.equal((await call('GET', '/api/items', null, cashier)).status, 401);
+    await call('POST', '/api/logout', null, admin);
+    assert.equal((await call('GET', '/api/lookups', null, admin)).status, 401);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});

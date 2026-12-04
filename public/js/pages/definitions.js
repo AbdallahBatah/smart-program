@@ -1,4 +1,5 @@
 import { api, lookups, refreshLookups } from '../api.js';
+import { usersCard, can } from '../auth-ui.js';
 import { h, toast, confirmDialog, promptDialog, setChildren } from '../ui.js';
 
 const METHODS = [
@@ -203,8 +204,9 @@ export async function definitionsPage(view, { onLookupsChanged }) {
 
   function render() {
     setChildren(grid, 
-      general(),
-      importCard(),
+      can('definitions') ? general() : null,
+      can('users') ? usersCard() : null,
+      can('definitions') ? importCard() : null,
       pricingRules(),
       simpleList({ title: 'الموردون والوكلاء', path: '/api/suppliers', rows: lookups.suppliers, label: 'مورد' }),
       simpleList({ title: 'الأسماء العلمية', path: '/api/scientific-names', rows: lookups.scientific_names, label: 'اسم علمي', ltr: true }),
