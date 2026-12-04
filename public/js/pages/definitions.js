@@ -155,6 +155,43 @@ export async function definitionsPage(view, { onLookupsChanged }) {
   }
 
   // نقل البيانات من Smart Pharmacy: معاينة ثم استيراد.
+  // المزامنة مع الخادم: تظهر على جهاز الصيدلية فقط.
+  function syncCard() {
+    const url = h('input', { type: 'url', class: 'ltr', placeholder: 'https://اسم-التطبيق.replit.app' });
+    const key = h('input', { type: 'password', class: 'ltr', autocomplete: 'off', placeholder: 'مفتاح المزامنة (نفسه SYNC_KEY على الخادم)' });
+    const minutes = h('input', { type: 'number', min: 1, max: 1440, class: 'num', style: 'width:90px' });
+    const info = h('div', { class: 'muted', style: 'margin-top:8px' });
+    const draw = (s) => {
+      url.value = s.url || '';
+      minutes.value = s.minutes;
+      key.placeholder = s.has_key ? 'المفتاح محفوظ. اكتب جديداً لتبديله' : 'مفتاح المزامنة (نفسه SYNC_KEY على الخادم)';
+      setChildren(info,
+        h('div', {}, s.configured ? (s.last_ok_at ? `آخر ترحيل ناجح: ${new Date(`${s.last_ok_at.replace(' ', 'T')}Z`).toLocaleString('ar-JO', { dateStyle: 'short', timeStyle: 'short' })}` : 'لم يُرحَّل شيء بعد.') : 'المزامنة غير مفعّلة. البرنامج يعمل محلياً بالكامل.',
+          s.configured ? ` تغييرات بانتظار الترحيل: ${s.waiting.toLocaleString('en')}.` : ''),
+        s.last_error ? h('div', { class: 'ai-error' }, s.last_error) : null);
+    };
+    const run = async (full) => {
+      toast(full ? 'جارٍ إعادة بناء نسخة الخادم. قد يأخذ دقائق…' : 'جارٍ الترحيل…', 'info');
+      try {
+        const r = await api.post('/api/sync-client/run', { full });
+        toast(r.busy ? 'مزامنة أخرى تعمل الآن.' : `رُحّل ${r.pushed.toLocaleString('en')} سطراً ونُفّذ ${r.applied} طلباً من الخادم.${r.errors.length ? ` ملاحظات: ${r.errors[0]}` : ''}`, r.errors?.length ? 'warning' : 'success');
+      } catch (err) { toast(err.message, 'error'); }
+      draw(await api.get('/api/sync-client'));
+    };
+    api.get('/api/sync-client').then(draw).catch(() => {});
+    return h('section', { class: 'card', style: 'grid-column: 1 / -1' }, h('h3', {}, 'المزامنة مع الخادم (للمتابعة من الخارج)'),
+      h('p', { class: 'muted' }, 'هذا الجهاز هو مصدر البيانات. يرحّل التغييرات إلى الخادم تلقائياً ليشاهدها المدير والمحاسب، وينفّذ هنا ما يُدخله المحاسب هناك من قيود وسندات. إن انقطع الإنترنت يستمر العمل ويُكمل الترحيل عند عودته.'),
+      h('div', { class: 'with-add', style: 'flex-wrap:wrap' }, url, key, h('label', { class: 'rep-field' }, h('span', {}, 'كل (دقيقة)'), minutes),
+        h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+          try { draw(await api.put('/api/sync-client', { url: url.value, key: key.value, minutes: minutes.value })); key.value = ''; toast('حُفظت إعدادات المزامنة.'); } catch (err) { toast(err.message, 'error'); }
+        } }, 'حفظ')),
+      h('div', { style: 'margin-top:10px;display:flex;gap:8px;flex-wrap:wrap' },
+        h('button', { class: 'btn', type: 'button', onclick: () => run(false) }, 'زامن الآن'),
+        h('button', { class: 'btn', type: 'button', onclick: async () => {
+          if (await confirmDialog({ title: 'إعادة بناء نسخة الخادم', message: 'تُفرَّغ بيانات نسخة المتابعة على الخادم وتُملأ من هذا الجهاز. لا يتغير شيء هنا.', confirmLabel: 'إعادة البناء' })) run(true);
+        } }, 'إعادة بناء نسخة الخادم')),
+      info);
+  }
   function importCard() {
     const out = h('div', {});
     const file = h('input', { type: 'file', accept: '.dmp', hidden: true });
@@ -214,6 +251,7 @@ export async function definitionsPage(view, { onLookupsChanged }) {
       window.__DEMO__ ? null : h('section', { class: 'card', style: 'grid-column: 1 / -1' }, h('h3', {}, 'تعريف الحسابات'),
         h('p', { class: 'muted' }, 'العملاء والحسابات كما في Smart: الاسم العربي والأجنبي، النوع، الرمز، رقم البطاقة، الرصيد الافتتاحي، القائمة السوداء، الزبون المميز، وكلمة سر الحساب.'),
         h('button', { class: 'btn primary', type: 'button', onclick: openParties }, 'فتح تعريف الحسابات')),
+      !window.__DEMO__ && !session.mirror && session.database_storage === 'sqlite' && can('users') ? syncCard() : null,
       can('definitions') ? importCard() : null,
       can('definitions') ? supplierMergeCard(changed) : null,
       can('definitions') && !window.__DEMO__ ? h('section', { class: 'card', style: 'grid-column: 1 / -1' }, h('h3', {}, 'النسخ الاحتياطي'),

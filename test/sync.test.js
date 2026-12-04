@@ -1,0 +1,92 @@
+// المزامنة: جهاز الصيدلية (قاعدة محلية) يرحّل إلى نسخة المتابعة، وإدخال المحاسب هناك يُنفَّذ في الصيدلية.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { openDb } from '../server/db.js';
+import { createApp } from '../server/index.js';
+
+const KEY = 'sync-key-0123456789abcdef';
+async function listen(app) { await new Promise((r) => app.server.listen(0, '127.0.0.1', r)); return `http://127.0.0.1:${app.server.address().port}`; }
+const api = (base) => async (method, path, body, headers = {}) => {
+  const res = await fetch(base + path, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
+  return { status: res.status, body: await res.json().catch(() => null), headers: res.headers };
+};
+
+test('ترحيل كامل ثم تغييرات، وإدخال المحاسب على الخادم يُنفَّذ في الصيدلية ويعود', async () => {
+  const mirrorDb = openDb(':memory:');
+  const mirror = createApp(mirrorDb, { env: { APP_ROLE: 'mirror', SYNC_KEY: KEY } });
+  const mirrorBase = await listen(mirror);
+  const shopDb = openDb(':memory:');
+  const shop = createApp(shopDb, { env: {} });
+  const shopBase = await listen(shop);
+  const s = api(shopBase);
+  const m = api(mirrorBase);
+  try {
+    // بيانات قديمة على الخادم تُستبدل عند أول ترحيل
+    mirrorDb.prepare("INSERT INTO suppliers (name) VALUES ('قديم على الخادم')").run();
+    await s('POST', '/api/suppliers', { name: 'مستودع' });
+    const item = (await s('POST', '/api/items', { name: 'PANADOL', supplier_id: 1, tax_id: 2, cost_fils: 2000, sale_fils: 3000, strips_per_box: 1, pills_per_strip: 1 })).body;
+    await s('POST', '/api/purchases', { type: 'purchase', supplier_id: 1, ref_no: 'P1', lines: [{ item_id: item.id, qty: '10', cost_fils: 2000, sale_fils: 3000, expiry: '2099-01-01' }] });
+    const admin = (await s('POST', '/api/setup', { username: 'admin', name: 'المدير', password: 'secret12' })).headers.get('set-cookie').split(';')[0];
+    const as = (cookie) => ({ cookie });
+    await s('POST', '/api/users', { username: 'acc', name: 'المحاسب', password: 'secret12', role: 'pharmacist', permissions: ['cash', 'accounting', 'reports', 'all_shifts'] }, as(admin));
+
+    assert.equal((await s('PUT', '/api/sync-client', { url: mirrorBase, key: 'short' }, as(admin))).status, 400);
+    assert.equal((await s('PUT', '/api/sync-client', { url: mirrorBase, key: KEY, minutes: 5 }, as(admin))).status, 200);
+    const first = await s('POST', '/api/sync-client/run', {}, as(admin));
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.deepEqual(first.body.errors, []);
+    const count = (db, t) => db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n;
+    for (const t of ['suppliers', 'items', 'lots', 'documents', 'document_lines', 'users']) assert.equal(count(mirrorDb, t), count(shopDb, t), t);
+    assert.equal(mirrorDb.prepare("SELECT COUNT(*) AS n FROM suppliers WHERE name = 'قديم على الخادم'").get().n, 0);
+    // مفتاح المزامنة لا يُرحَّل
+    assert.equal(mirrorDb.prepare("SELECT COUNT(*) AS n FROM settings WHERE key LIKE 'sync_key%' OR key = 'sync_url'").get().n, 0);
+
+    // بيع جديد في الصيدلية يصل بالترحيل التالي فقط كتغيير
+    const lot = shopDb.prepare('SELECT id FROM lots').get().id;
+    const sale = (await s('POST', '/api/sales', { lines: [{ item_id: item.id, lot_id: lot, qty: '2' }] }, as(admin))).body;
+    const second = (await s('POST', '/api/sync-client/run', {}, as(admin))).body;
+    assert.ok(second.pushed > 0 && second.pushed < 30, `pushed ${second.pushed}`);
+    assert.equal(mirrorDb.prepare('SELECT total_fils FROM documents WHERE number = ?').get(sale.number).total_fils, sale.total_fils);
+    assert.equal(mirrorDb.prepare('SELECT qty_base FROM lots WHERE id = ?').get(lot).qty_base, shopDb.prepare('SELECT qty_base FROM lots WHERE id = ?').get(lot).qty_base);
+
+    // المحاسب يدخل على الخادم بحسابه المنقول من الصيدلية
+    const accLogin = await m('POST', '/api/login', { username: 'acc', password: 'secret12' });
+    const acc = accLogin.headers.get('set-cookie').split(';')[0];
+    assert.equal((await m('GET', '/api/me', null, as(acc))).body.mirror, true);
+    assert.equal((await m('GET', '/api/documents?type=sale', null, as(acc))).body.rows.length, 1);
+    // البيع والمشتريات مرفوضة على نسخة المتابعة
+    assert.equal((await m('POST', '/api/sales', { lines: [] }, as(acc))).status, 403);
+    assert.equal((await m('POST', '/api/suppliers', { name: 'x' }, as(acc))).status, 403);
+    // سند صرف من المحاسب: يُحفظ طلباً
+    const cat = shopDb.prepare("INSERT INTO expense_categories (name) VALUES ('كهرباء')").run().lastInsertRowid;
+    await s('POST', '/api/sync-client/run', {}, as(admin));
+    const queued = await m('POST', '/api/cash/vouchers', { type: 'payment', kind: 'expense', category_id: Number(cat), amount_fils: 7500, method: 'cash', notes: 'فاتورة كهرباء' }, as(acc));
+    assert.equal(queued.status, 202);
+    assert.equal(queued.body.queued, true);
+    assert.equal(count(mirrorDb, 'cash_vouchers'), 0);
+    assert.equal((await m('GET', '/api/mirror/pending', null, as(acc))).body.length, 1);
+    // طلب خاطئ يبقى ظاهراً كمتعذر
+    await m('POST', '/api/cash/vouchers', { type: 'payment', kind: 'expense', amount_fils: 100, method: 'cash' }, as(acc));
+    const third = (await s('POST', '/api/sync-client/run', {}, as(admin))).body;
+    assert.equal(third.applied, 1);
+    const v = shopDb.prepare('SELECT * FROM cash_vouchers').all();
+    assert.equal(v.length, 1);
+    assert.equal(v[0].amount_fils, 7500);
+    assert.match(v[0].user_name, /المحاسب/);
+    assert.equal(count(mirrorDb, 'cash_vouchers'), 1);
+    const pending = (await m('GET', '/api/mirror/pending', null, as(acc))).body;
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].status, 'failed');
+    // حذف في الصيدلية يصل إلى الخادم
+    await s('DELETE', `/api/documents/${sale.id}`, null, as(admin));
+    await s('POST', '/api/sync-client/run', {}, as(admin));
+    assert.equal(mirrorDb.prepare("SELECT status FROM documents WHERE id = ?").get(sale.id)?.status !== 'posted', true);
+    // المفتاح مطلوب
+    assert.equal((await m('POST', '/api/sync/push', { reset: true }, { 'x-sync-key': 'wrong-key-0123456789' })).status, 401);
+    assert.equal((await api(shopBase)('POST', '/api/sync/push', { reset: true }, { 'x-sync-key': KEY })).status, 404);
+  } finally {
+    shop.syncClient?.stop();
+    await new Promise((r) => shop.server.close(r));
+    await new Promise((r) => mirror.server.close(r));
+  }
+});

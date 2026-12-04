@@ -2,6 +2,7 @@
 import { audit, tx, getSetting, setSetting } from '../db.js';
 import { bad, notFound, intParam, readJson } from '../http.js';
 import { nextNumber } from './documents.js';
+import { currentUserName } from '../context.js';
 import { seesAllShifts } from '../shift.js';
 
 const KINDS = {
@@ -63,9 +64,9 @@ export function registerCash(router, db) {
     const id = tx(db, () => {
       const { seq, number } = nextNumber(db, v.type);
       const { lastInsertRowid } = db.prepare(
-        `INSERT INTO cash_vouchers (type, number, seq, doc_date, doc_time, amount_fils, method, kind, category_id, supplier_id, party_name, notes, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(v.type, number, seq, v.docDate, new Date().toTimeString().slice(0, 8), v.amount, v.method, v.kind, v.categoryId, v.supplierId, v.party, v.notes, utcNow());
+        `INSERT INTO cash_vouchers (type, number, seq, doc_date, doc_time, amount_fils, method, kind, category_id, supplier_id, party_name, notes, created_at, user_name)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(v.type, number, seq, v.docDate, new Date().toTimeString().slice(0, 8), v.amount, v.method, v.kind, v.categoryId, v.supplierId, v.party, v.notes, utcNow(), currentUserName());
       audit(db, { entity: 'cash_vouchers', entityId: Number(lastInsertRowid), action: 'create', after: { number, amount_fils: v.amount } });
       return Number(lastInsertRowid);
     });

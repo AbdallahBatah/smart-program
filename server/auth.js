@@ -40,6 +40,7 @@ export function requiredPermission(method, path) {
   if (path.startsWith('/api/jofotara/settings')) return write ? 'definitions' : null;
   if (path.startsWith('/api/jofotara')) return 'sales';
   if (path.startsWith('/api/accounting')) return 'accounting';
+  if (path.startsWith('/api/sync-client')) return 'users';
   if (path.startsWith('/api/parties')) return write ? 'definitions' : null;
   if (path.startsWith('/api/reports') || path.startsWith('/api/dashboard')) return 'reports';
   if (path.startsWith('/api/ai')) return 'ai';
@@ -49,7 +50,8 @@ export function requiredPermission(method, path) {
 const PUBLIC = ['/api/me', '/api/login', '/api/logout', '/api/setup', '/api/offline/files'];
 const cookieOf = (req) => (String(req.headers.cookie || '').match(/(?:^|;\s*)sid=([a-f0-9]{64})/) || [])[1] || null;
 
-export function createAuth(db, env = process.env) {
+export function createAuth(db, env = process.env, { internalToken = null } = {}) {
+  let extraInfo = () => ({});
   // على Replit أو في الإنتاج لا يعمل شيء قبل إنشاء حساب المدير. محلياً (للتجربة والاختبارات) يبقى وضع الإعداد مفتوحاً.
   const setupLocked = env.OPEN_SETUP !== '1' && !!(env.REPL_ID || env.REPLIT_DEPLOYMENT || env.NODE_ENV === 'production' || env.REQUIRE_SETUP === '1');
   const setupCode = String(env.SETUP_CODE || '');
@@ -67,6 +69,14 @@ export function createAuth(db, env = process.env) {
 
   // يتحقق من الدخول والصلاحية. يعيد المستخدم، أو null في وضع الإعداد.
   function authorize(req, method, path) {
+    // مسارات المزامنة يحميها مفتاحها لا جلسة الدخول.
+    if (path.startsWith('/api/sync/')) return null;
+    // طلب داخلي من عميل المزامنة على هذا الجهاز نفسه: ينفَّذ باسم المحاسب الذي أدخله على الخادم.
+    if (internalToken && req.headers['x-internal-token'] === internalToken && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) {
+      let name = 'المحاسب';
+      try { name = decodeURIComponent(String(req.headers['x-internal-user'] || '')) || name; } catch { /* الاسم الافتراضي */ }
+      return { id: 0, username: 'sync', name: `${name} (من الخادم)`, role: 'admin', permissions: Object.keys(PERMISSIONS) };
+    }
     if (!hasUsers()) {
       if (setupLocked && !PUBLIC.includes(path)) throw new HttpError(401, 'أنشئ حساب المدير أولاً');
       return null;
@@ -110,7 +120,7 @@ export function createAuth(db, env = process.env) {
   }
 
   function register(router) {
-    router.get('/api/me', ({ req }) => ({ has_users: hasUsers(), user: userOf(req), setup_required: setupLocked && !hasUsers(), setup_code_required: !!setupCode && !hasUsers(),
+    router.get('/api/me', ({ req }) => ({ ...extraInfo(), has_users: hasUsers(), user: userOf(req), setup_required: setupLocked && !hasUsers(), setup_code_required: !!setupCode && !hasUsers(),
       // ملفات النشر على Replit تُمسح مع كل نشر جديد، فقاعدة بيانات على القرص هناك غير آمنة.
       ephemeral_storage: !!env.REPLIT_DEPLOYMENT && db.dialect !== 'postgres',
       database_storage: db.dialect === 'postgres' ? 'postgres' : 'sqlite',
@@ -196,7 +206,7 @@ export function createAuth(db, env = process.env) {
     });
   }
 
-  return { authorize, register, hasUsers };
+  return { authorize, register, hasUsers, setInfo: (fn) => { extraInfo = fn; } };
 }
 
 export { currentUser };

@@ -49,6 +49,8 @@ const TOAST_MS = { success: 3500, info: 4000, warning: 6500, error: 7500 };
 
 // إشعار للمستخدم. الأنواع: success (أخضر بعلامة صح)، error، warning، info.
 export function toast(message, kind = 'success') {
+  // رسالة «سُجّل الطلب» من نسخة المتابعة ليست خطأ حتى لو وصلت من مسار الأخطاء.
+  if (String(message).startsWith('⏳')) kind = 'info';
   if (!TOAST_ICON[kind]) kind = 'info';
   const el = h('div', { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' },
     h('span', { class: 'toast-icon', 'aria-hidden': 'true' }, TOAST_ICON[kind]),

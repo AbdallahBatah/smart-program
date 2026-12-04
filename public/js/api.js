@@ -43,6 +43,8 @@ async function request(method, path, body) {
   // انتهت الجلسة: العودة إلى شاشة الدخول.
   if (res.status === 401 && !['/api/login', '/api/me'].includes(path) && !window.__reloading) { window.__reloading = true; location.reload(); }
   if (!res.ok) throw new ApiError(data?.error || 'حدث خطأ غير متوقع', data?.field, res.status);
+  // نسخة المتابعة: الإدخال حُفظ طلباً يُنفَّذ في الصيدلية. يُبلَّغ المستخدم بدل متابعة الشاشة كأنه حُفظ.
+  if (res.status === 202 && data?.queued) { window.dispatchEvent(new Event('mirror-queued')); throw new ApiError(data.message, null, 202); }
   noteOnline(method, path.split('?')[0], data);
   return data;
 }

@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
 import { createRouter, HttpError, sendJson, serveStatic } from './http.js';
@@ -18,11 +19,14 @@ import { registerAccounting } from './routes/accounting.js';
 import { registerJofotara } from './routes/jofotara.js';
 import { registerOffline } from './routes/offline.js';
 import { registerInsights } from './routes/insights.js';
+import { registerSync, registerSyncClient, createSyncClient, isMirror } from './sync.js';
+import { randomBytes } from 'node:crypto';
 import { createAuth } from './auth.js';
 import { requestContext, hideCost } from './context.js';
 import { timingSafeEqual } from 'node:crypto';
 
-const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
+const here = dirname(fileURLToPath(import.meta.url));
+const publicDir = join(here, '..', 'public');
 
 // aiOpts: لاستبدال fetch والمفتاح في الاختبارات.
 export function createApp(db = openDb(), aiOpts = {}) {
@@ -43,7 +47,14 @@ export function createApp(db = openDb(), aiOpts = {}) {
   registerOffline(router, db, publicDir);
   registerInsights(router, db);
   const env = aiOpts.env || process.env;
-  const auth = createAuth(db, env);
+  // رمز داخلي لتنفيذ طلبات المحاسب القادمة من الخادم على هذا الجهاز بالمسار العادي.
+  const internalToken = randomBytes(32).toString('hex');
+  const auth = createAuth(db, env, { internalToken });
+  const syncServer = registerSync(router, db, env);
+  auth.setInfo(syncServer.info);
+  // عميل المزامنة يعمل على جهاز الصيدلية فقط (قاعدة محلية، وليس نسخة متابعة).
+  const syncClient = !isMirror(env) && db.dialect !== 'postgres' ? createSyncClient(db, { getPort: () => server.address()?.port, internalToken, fetchImpl: aiOpts.syncFetch || fetch, log: (m) => console.log(m) }) : null;
+  if (syncClient) registerSyncClient(router, db, syncClient);
   auth.register(router);
 
   // حماية بكلمة مرور: إن وُضع APP_PASSWORD في إعدادات التشغيل (Secrets) يطلب المتصفح كلمة المرور قبل فتح أي صفحة أو بيانات.
@@ -75,7 +86,7 @@ export function createApp(db = openDb(), aiOpts = {}) {
     if (req.headers['x-forwarded-proto'] === 'https') res.setHeader('Strict-Transport-Security', 'max-age=15552000');
     let url;
     try { url = new URL(req.url, 'http://localhost'); } catch { res.writeHead(400); return res.end(); }
-    if (!allowed(req)) {
+    if (!url.pathname.startsWith('/api/sync/') && !allowed(req)) {
       res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Pharmacy", charset="UTF-8"', 'Content-Type': 'text/plain; charset=utf-8' });
       return res.end('كلمة المرور مطلوبة');
     }
@@ -85,6 +96,9 @@ export function createApp(db = openDb(), aiOpts = {}) {
         if (!found) throw new HttpError(404, 'المسار غير موجود');
         if (req.method !== 'GET' && !sameOrigin(req)) throw new HttpError(403, 'الطلب مرفوض: مصدره خارج البرنامج');
         const user = auth.authorize(req, req.method, url.pathname);
+        // على نسخة المتابعة: إدخال المحاسب يُحفظ طلباً يُنفَّذ في الصيدلية، وأي تعديل آخر يُرفض.
+        const queued = await requestContext.run({ user }, () => syncServer.mirrorWrite(req, url.pathname));
+        if (queued) return sendJson(res, 202, queued);
         let result = await requestContext.run({ user }, () => found.handler({ req, res, params: found.params, query: url.searchParams }));
         // من لا يملك صلاحية رؤية الكلفة لا تصله في شاشات المواد والبيع وكشف الفواتير. شاشات المشتريات لها صلاحيتها.
         if (user && !user.permissions.includes('see_cost') && /^\/api\/(items|sales|documents|stocktake|alerts|offline)/.test(url.pathname)) result = hideCost(result);
@@ -103,15 +117,31 @@ export function createApp(db = openDb(), aiOpts = {}) {
       sendJson(res, 500, { error: 'حدث خطأ غير متوقع في الخادم' });
     }
   });
-  return { server, db };
+  return { server, db, syncClient };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT) || 3000;
-  const { server, db } = createApp();
+  const { server, db, syncClient } = createApp();
   server.listen(port, '0.0.0.0', () => {
     console.log(`نظام الصيدلية يعمل على http://localhost:${port}`);
     console.log(`Database: ${db.dialect}; schema changes are not run at application startup.`);
+    if (isMirror(process.env)) console.log('نسخة المتابعة: البيانات تصل من جهاز الصيدلية، والإدخال هنا للقيود والسندات فقط.');
+    syncClient?.start();
+    // نسخة احتياطية محلية يومية على جهاز الصيدلية (آخر 14 يوماً) في data/backups.
+    if (db.dialect === 'sqlite' && !isMirror(process.env) && !process.env.REPL_ID) {
+      const backup = () => {
+        try {
+          const dir = join(here, '..', 'data', 'backups');
+          mkdirSync(dir, { recursive: true });
+          const file = join(dir, `pharmacy-${new Date().toISOString().slice(0, 10)}.db`);
+          if (!existsSync(file)) db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+          for (const old of readdirSync(dir).filter((f) => /^pharmacy-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().slice(0, -14)) unlinkSync(join(dir, old));
+        } catch (err) { console.log(`تعذرت النسخة الاحتياطية المحلية: ${err.message}`); }
+      };
+      backup();
+      setInterval(backup, 6 * 3600 * 1000).unref();
+    }
     if (!process.env.APP_PASSWORD) console.log('تنبيه: البرنامج بلا كلمة مرور. أضف APP_PASSWORD في Secrets قبل إدخال بيانات حقيقية.');
   });
 }

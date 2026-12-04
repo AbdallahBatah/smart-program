@@ -8,3 +8,6 @@ dist/
 *.dmp
 attached_assets/*.db
 attached_assets/*.sqlite
+data/backups/
+data/*.log
+data/*.db-*

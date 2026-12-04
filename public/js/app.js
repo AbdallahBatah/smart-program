@@ -182,6 +182,24 @@ async function openQueue() {
   dialog.showModal();
   draw();
 }
+async function openMirrorPending() {
+  const box = h('div', {});
+  const dialog = h('dialog', { class: 'ask', style: 'width:min(760px,96vw)' }, h('h3', {}, 'طلبات بانتظار التنفيذ في الصيدلية'),
+    h('p', { class: 'muted' }, 'ما أدخلته هنا من قيود وسندات يُنفَّذ على جهاز الصيدلية عند المزامنة القادمة، ثم يظهر في الشاشات ويختفي من هذه القائمة.'), box,
+    h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'إغلاق')));
+  const draw = async () => {
+    const rows = await api.get('/api/mirror/pending');
+    const what = (p) => (p.includes('/cash/vouchers') ? 'سند قبض أو صرف' : p.includes('/journal') ? 'قيد يومية' : p.includes('/cheques') ? 'شيك' : p.includes('/opening') ? 'رصيد افتتاحي' : p.includes('/categories') ? 'تصنيف مصروف' : 'حساب');
+    setChildren(box, rows.length ? h('table', { class: 'mini', 'data-plain': '' }, h('tbody', {}, ...rows.map((r) => h('tr', {},
+      h('td', {}, `${r.method === 'DELETE' ? 'حذف ' : r.method === 'PUT' ? 'تعديل ' : ''}${what(r.path)}`), h('td', {}, r.user_name || ''), h('td', { class: 'num' }, r.at),
+      h('td', {}, r.status === 'failed' ? h('span', { class: 'tag bad' }, 'رُفض في الصيدلية') : h('span', { class: 'tag info' }, 'بانتظار المزامنة'), r.error ? h('div', { class: 'muted' }, r.error) : null),
+      h('td', {}, h('button', { class: 'btn small', type: 'button', onclick: async () => { await api.del(`/api/mirror/pending/${r.id}`); draw(); } }, 'حذف الطلب')))))) : h('p', {}, 'لا طلبات منتظرة.'));
+  };
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  draw();
+}
 window.addEventListener('offline-change', drawNet);
 window.addEventListener('offline-synced', (e) => toast(`عاد الاتصال: رُحّلت ${e.detail.sent} فاتورة بيعت بلا اتصال.`));
 document.getElementById('sync-btn').addEventListener('click', openQueue);
@@ -190,6 +208,14 @@ async function boot() {
   try {
     await loadSession();
     if (session.setup_required) return setupScreen();
+    if (session.mirror) {
+      // نسخة المتابعة على الخادم: وقت آخر تحديث من الصيدلية، وما ينتظر التنفيذ هناك.
+      const when = session.sync_last_at ? new Date(`${session.sync_last_at.replace(' ', 'T')}Z`).toLocaleString('ar-JO', { dateStyle: 'short', timeStyle: 'short' }) : 'لم يصل بعد';
+      const pendingBtn = h('button', { class: 'btn small', type: 'button', onclick: openMirrorPending }, `طلبات بانتظار الصيدلية: ${session.pending || 0}`);
+      window.addEventListener('mirror-queued', async () => { try { pendingBtn.textContent = `طلبات بانتظار الصيدلية: ${(await api.get('/api/mirror/pending')).length}`; } catch { /* يبقى العدد السابق */ } });
+      document.body.prepend(h('div', { class: 'mirror-bar' }, h('b', {}, 'نسخة المتابعة'), h('span', {}, `آخر تحديث من الصيدلية: ${when}`),
+        h('span', { class: 'muted-light' }, 'للمشاهدة والتقارير وإدخال القيود والسندات. البيع والمشتريات من جهاز الصيدلية.'), pendingBtn));
+    }
     if (session.ephemeral_storage) {
       document.body.prepend(h('div', { style: 'background:#b42318;color:#fff;padding:10px 14px;font-weight:700;text-align:center' },
         'تحذير: هذه نسخة منشورة على Replit وبياناتها تُمسح مع كل نشر جديد. لا تُدخل بيانات حقيقية هنا قبل نقل قاعدة البيانات إلى تخزين دائم.'));
