@@ -6,3 +6,5 @@ dist/
 *.xlsx
 *.xls
 *.dmp
+attached_assets/*.db
+attached_assets/*.sqlite

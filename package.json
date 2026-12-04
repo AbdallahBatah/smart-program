@@ -4,12 +4,17 @@
   "private": true,
   "description": "نظام إدارة صيدلية: مواد، مشتريات، مبيعات",
   "type": "module",
-  "engines": { "node": ">=22.5" },
+  "engines": {
+    "node": ">=22.5"
+  },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
     "test": "node --disable-warning=ExperimentalWarning --test",
     "seed:demo": "node --disable-warning=ExperimentalWarning scripts/seed-demo.js",
     "import:items": "node --disable-warning=ExperimentalWarning scripts/import-items.js",
     "import:dump": "node --disable-warning=ExperimentalWarning scripts/import-dump.js"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
   }
 }
