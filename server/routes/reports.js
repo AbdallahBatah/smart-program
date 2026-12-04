@@ -84,6 +84,12 @@ export const REPORTS = {
                  CAST(SUM(ROUND(l.qty_base * 1.0 / ${PER_BOX} * l.cost_fils)) AS INTEGER) AS cost_value_fils, CAST(SUM(ROUND(l.qty_base * 1.0 / ${PER_BOX} * l.sale_fils)) AS INTEGER) AS sale_value_fils
           FROM lots l JOIN items i ON i.id = l.item_id LEFT JOIN suppliers s ON s.id = i.supplier_id WHERE l.qty_base > 0 GROUP BY s.id ORDER BY cost_value_fils DESC`,
   },
+  price_list: {
+    group: 'المواد', title: 'عرض الأسعار', hint: 'قائمة أسعار البيع للمواد المتوفرة، مع سعر وحدة التجزئة إن وُجد.', filters: ['supplier'],
+    columns: [col('name', 'المادة', 'ltr'), col('barcode', 'الباركود', 'ltr'), col('sale_fils', 'سعر العلبة', 'money'), col('strip_fils', 'سعر الشريط', 'money'), col('pill_fils', 'سعر الحبة', 'money'), col('stock', 'الرصيد', 'num')],
+    sql: `SELECT i.name, (SELECT barcode FROM item_barcodes WHERE item_id = i.id ORDER BY id LIMIT 1) AS barcode, i.sale_fils, i.strip_fils, i.pill_fils, ${STOCK} * 1.0 / ${PER_BOX} AS stock
+          FROM items i WHERE i.is_active = 1 AND ${STOCK} > 0 AND (:supplier = 0 OR i.supplier_id = :supplier) ORDER BY i.name LIMIT 10000`,
+  },
   alternatives: {
     group: 'المواد', title: 'كشف البدائل', hint: 'المواد المتوفرة مجمّعة حسب الاسم العلمي.', filters: [],
     columns: [col('scientific', 'الاسم العلمي', 'ltr'), col('name', 'المادة', 'ltr'), col('stock', 'الرصيد', 'num'), col('sale_fils', 'سعر البيع', 'money')],
@@ -129,19 +135,45 @@ export const REPORTS = {
     sql: `SELECT COALESCE(s.name, 'بلا مورد') AS supplier, COUNT(*) AS count, SUM(d.tax_fils) AS tax_fils, SUM(d.total_fils) AS total_fils, SUM(CASE WHEN d.pay_mode = 'credit' THEN d.total_fils ELSE 0 END) AS credit_fils
           FROM documents d LEFT JOIN suppliers s ON s.id = d.supplier_id WHERE d.type IN ('purchase','stock_in') AND d.status = 'posted' AND d.doc_date BETWEEN :from AND :to GROUP BY s.id ORDER BY total_fils DESC`,
   },
+  // ---------- الصندوق ----------
+  cash_vouchers: {
+    group: 'الصندوق', title: 'كشف المقبوضات والمدفوعات', hint: 'سندات القبض والصرف خلال الفترة. الصرف بالسالب.', filters: ['from', 'to'],
+    columns: [col('doc_date', 'التاريخ', 'date'), col('number', 'السند', 'ltr'), col('type_label', 'النوع'), col('detail', 'البيان'), col('method', 'الطريقة'), col('amount_fils', 'المبلغ', 'money', true)],
+    sql: `SELECT v.doc_date, v.number, CASE v.type WHEN 'receipt' THEN 'قبض' ELSE 'صرف' END AS type_label,
+                 TRIM(COALESCE(c.name, s.name, v.party_name, '') || ' ' || COALESCE(v.notes, '')) AS detail,
+                 CASE v.method WHEN 'cash' THEN 'نقدي' WHEN 'bank' THEN 'بنك' ELSE 'شيك' END AS method,
+                 CASE v.type WHEN 'receipt' THEN v.amount_fils ELSE -v.amount_fils END AS amount_fils
+          FROM cash_vouchers v LEFT JOIN expense_categories c ON c.id = v.category_id LEFT JOIN suppliers s ON s.id = v.supplier_id
+          WHERE v.status = 'posted' AND v.doc_date BETWEEN :from AND :to ORDER BY v.doc_date, v.id LIMIT 10000`,
+  },
+  expenses: {
+    group: 'الصندوق', title: 'المصاريف حسب التصنيف', hint: 'سندات الصرف من نوع مصروف.', filters: ['from', 'to'],
+    columns: [col('category', 'التصنيف'), col('count', 'السندات', 'num', true), col('amount_fils', 'المبلغ', 'money', true)],
+    sql: `SELECT c.name AS category, COUNT(*) AS count, SUM(v.amount_fils) AS amount_fils FROM cash_vouchers v JOIN expense_categories c ON c.id = v.category_id
+          WHERE v.status = 'posted' AND v.type = 'payment' AND v.kind = 'expense' AND v.doc_date BETWEEN :from AND :to GROUP BY c.id ORDER BY amount_fils DESC`,
+  },
+  shift_closes: {
+    group: 'الصندوق', title: 'كشف إغلاق الورديات', hint: 'المتوقع والمعدود والفرق لكل إغلاق.', filters: ['from', 'to'],
+    columns: [col('closed', 'وقت الإغلاق', 'ltr'), col('user_name', 'المستخدم'), col('expected_fils', 'المتوقع', 'money'), col('counted_fils', 'المعدود', 'money'), col('diff_fils', 'الفرق', 'money', true), col('notes', 'ملاحظات')],
+    sql: `SELECT datetime(closed_at, 'localtime') AS closed, user_name, expected_fils, counted_fils, diff_fils, notes FROM shift_closes
+          WHERE date(closed_at, 'localtime') BETWEEN :from AND :to ORDER BY id DESC`,
+  },
   // ---------- الأرباح والضريبة ----------
   profit: {
-    group: 'الأرباح والضريبة', title: 'الأرباح والخسائر (مبيعات)', hint: 'الربح = المبيعات ناقص الضريبة وكلفة البضاعة المباعة، مطروحاً منه المرتجعات. لا يشمل المصاريف بعد.', filters: ['from', 'to'],
+    group: 'الأرباح والضريبة', title: 'الأرباح والخسائر', hint: 'مجمل الربح = المبيعات ناقص الضريبة وكلفة البضاعة والمرتجعات والإتلاف. صافي الربح بعد طرح المصاريف المسجلة بسندات الصرف.', filters: ['from', 'to'],
     columns: [col('label', 'البند'), col('amount_fils', 'المبلغ', 'money')],
     sql: `WITH s AS (SELECT COALESCE(SUM(total_fils),0) t, COALESCE(SUM(${DOC_TAX}),0) x, COALESCE(SUM(cost_fils),0) c FROM documents d WHERE ${SALES} AND d.doc_date BETWEEN :from AND :to),
                r AS (SELECT COALESCE(SUM(total_fils),0) t, COALESCE(SUM(${DOC_TAX}),0) x, COALESCE(SUM(cost_fils),0) c FROM documents d WHERE d.type = 'sale_return' AND d.status = 'posted' AND d.doc_date BETWEEN :from AND :to),
-               o AS (SELECT COALESCE(SUM(cost_fils),0) c FROM documents d WHERE d.type = 'dispose' AND d.status = 'posted' AND d.doc_date BETWEEN :from AND :to)
+               o AS (SELECT COALESCE(SUM(cost_fils),0) c FROM documents d WHERE d.type = 'dispose' AND d.status = 'posted' AND d.doc_date BETWEEN :from AND :to),
+               e AS (SELECT COALESCE(SUM(amount_fils),0) a FROM cash_vouchers WHERE status = 'posted' AND type = 'payment' AND kind = 'expense' AND doc_date BETWEEN :from AND :to)
           SELECT 'المبيعات شاملة الضريبة' AS label, s.t AS amount_fils FROM s
           UNION ALL SELECT 'مرتجعات المبيعات', -r.t FROM r
           UNION ALL SELECT 'ضريبة المبيعات الصافية', -(s.x - r.x) FROM s, r
           UNION ALL SELECT 'كلفة البضاعة المباعة', -(s.c - r.c) FROM s, r
           UNION ALL SELECT 'إتلاف', -o.c FROM o
-          UNION ALL SELECT 'مجمل الربح', (s.t - r.t) - (s.x - r.x) - (s.c - r.c) - o.c FROM s, r, o`,
+          UNION ALL SELECT 'مجمل الربح', (s.t - r.t) - (s.x - r.x) - (s.c - r.c) - o.c FROM s, r, o
+          UNION ALL SELECT 'المصاريف', -e.a FROM e
+          UNION ALL SELECT 'صافي الربح', (s.t - r.t) - (s.x - r.x) - (s.c - r.c) - o.c - e.a FROM s, r, o, e`,
   },
   tax_summary: {
     group: 'الأرباح والضريبة', title: 'ملخص الضريبة', hint: 'ضريبة المبيعات والمشتريات حسب النسبة، والصافي المستحق. ضريبة مبيعات الأرشيف المنقول تقديرية من نسبة ضريبة المادة.', filters: ['from', 'to'],

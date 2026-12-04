@@ -1,6 +1,7 @@
 import { api, lookups, refreshLookups } from '../api.js';
 import { showItemInfo } from '../ai-tools.js';
 import { mergeItem } from '../stock-tools.js';
+import { printLabels } from '../labels.js';
 import { h, money, formatDate, toast, confirmDialog, promptDialog, debounce, setChildren, crudToolbar } from '../ui.js';
 import { toFils, fromFils, suggestSalePrice, suggestRetailPrices, marginPct } from '../pricing.js';
 import { editLot, openMovements } from './item-tools.js';
@@ -346,6 +347,7 @@ export async function openItemCard(itemId, { onSaved } = {}) {
     h('div', { class: 'doc-toolbar' }, crud.el,
       h('div', { class: 'spacer' }),
       isNew ? null : h('button', { class: 'btn small', type: 'button', title: 'الاستعمالات والجرعة والتحذيرات وإرشاد المريض من المساعد الذكي', onclick: () => showItemInfo(item) }, 'معلومات المادة'),
+      isNew ? null : h('button', { class: 'btn small', type: 'button', title: 'ملصقات باسم المادة والباركود والسعر وتاريخ الانتهاء', onclick: () => printLabels(item) }, 'طباعة باركود'),
       isNew ? null : h('button', { class: 'btn small', type: 'button', onclick: () => openMovements(item) }, 'حركة المادة'),
       isNew ? null : h('button', { class: 'btn small', type: 'button', title: 'للمادة المعرَّفة مرتين: تنقل أرصدتها وحركاتها إلى المادة الصحيحة', onclick: async () => { if (await mergeItem(item)) { destroy(); onSaved?.(null); } } }, 'دمج مع مادة')),
     body);

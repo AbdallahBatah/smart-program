@@ -173,3 +173,29 @@ test('دمج مادة وتعديل الأسعار بالجملة', async () => {
   assert.equal((await call('POST', '/api/items/bulk-price', { pct: 10 })).status, 400);
   await close();
 });
+
+test('الصندوق: سندات القبض والصرف، الدرج، وإغلاق الوردية', async () => {
+  const { call, db, a, close } = await start([], {});
+  const lot = db.prepare('SELECT id FROM lots WHERE item_id = ?').get(a.id);
+  await call('POST', '/api/sales', { lines: [{ item_id: a.id, lot_id: lot.id, qty: '2' }] }); // 6.000 نقداً
+  assert.equal((await call('POST', '/api/cash/vouchers', { type: 'payment', kind: 'expense', amount_fils: 1500 })).status, 400);
+  const pay = await call('POST', '/api/cash/vouchers', { type: 'payment', kind: 'expense', category_id: 1, amount_fils: 1500, notes: 'فاتورة' });
+  assert.equal(pay.body.number, 'PAY-000001');
+  const rcv = await call('POST', '/api/cash/vouchers', { type: 'receipt', kind: 'customer', party_name: 'أحمد', amount_fils: 4000 });
+  assert.equal(rcv.body.number, 'RCV-000001');
+  await call('POST', '/api/cash/vouchers', { type: 'payment', kind: 'supplier', supplier_id: 1, amount_fils: 9000, method: 'bank' }); // بنك: لا يمس الدرج
+  let d = (await call('GET', '/api/cash/drawer')).body;
+  // المشتريان النقديان في التهيئة (20.800 لكل منهما مع ضريبة 4%) يخرجان من الدرج أيضاً.
+  assert.equal(d.expected_fils, 200000 + 6000 - 41600 + 4000 - 1500);
+  const edited = await call('PUT', `/api/cash/vouchers/${pay.body.id}`, { kind: 'expense', category_id: 2, amount_fils: 2500 });
+  assert.equal(edited.body.amount_fils, 2500);
+  d = (await call('GET', '/api/cash/drawer')).body;
+  const closeRes = await call('POST', '/api/cash/close', { counted_fils: d.expected_fils - 500, kept_fils: 100000, user_name: 'سارة' });
+  assert.equal(closeRes.body.diff_fils, -500);
+  d = (await call('GET', '/api/cash/drawer')).body;
+  assert.equal(d.expected_fils, 100000);
+  assert.equal((await call('DELETE', `/api/cash/vouchers/${rcv.body.id}`)).status, 200);
+  const profit = (await call('GET', '/api/reports/profit?from=2020-01-01&to=2099-12-31')).body.rows;
+  assert.equal(profit.find((r) => r.label === 'المصاريف').amount_fils, -2500);
+  await close();
+});

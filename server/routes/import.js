@@ -21,6 +21,7 @@ function readRaw(req) {
 }
 
 // يفرّغ بيانات التجربة قبل الاستيراد. الإعدادات (الاسم، الشعار، قواعد التسعير) تبقى.
+// سندات الصندوق وإغلاقات الوردية تبقى: ليست من بيانات Smart.
 const WIPE = ['document_payments', 'document_lines', 'documents', 'lots', 'item_alternatives', 'item_barcodes', 'items', 'scientific_names', 'suppliers', 'categories', 'shelves'];
 
 export function registerImport(router, db) {

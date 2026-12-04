@@ -3,7 +3,7 @@ import { bad, notFound, intParam, readJson } from '../http.js';
 import { calcPurchase, calcSale, parseSaleQty, formatSaleQty } from '../../public/js/docs-calc.js';
 import { stockText } from './items.js';
 
-export const PREFIX = { purchase: 'PUR', stock_in: 'IN', sale: 'SAL', sale_return: 'RSL', purchase_return: 'RPU', stock_out: 'OUT', dispose: 'DSP', stocktake: 'STK' };
+export const PREFIX = { purchase: 'PUR', stock_in: 'IN', sale: 'SAL', sale_return: 'RSL', purchase_return: 'RPU', stock_out: 'OUT', dispose: 'DSP', stocktake: 'STK', receipt: 'RCV', payment: 'PAY' };
 export const TYPE_LABEL = {
   purchase: 'فاتورة مشتريات', stock_in: 'سند إدخال', sale: 'فاتورة مبيعات',
   sale_return: 'مرتجع بيع', purchase_return: 'مرتجع شراء', stock_out: 'سند إخراج', dispose: 'سند إتلاف', stocktake: 'سند جرد',

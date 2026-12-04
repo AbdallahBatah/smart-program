@@ -11,6 +11,7 @@ import { registerAi } from './routes/ai.js';
 import { registerImport } from './routes/import.js';
 import { registerReports } from './routes/reports.js';
 import { registerStock } from './routes/stock.js';
+import { registerCash } from './routes/cash.js';
 import { timingSafeEqual } from 'node:crypto';
 
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -26,6 +27,7 @@ export function createApp(db = openDb(), aiOpts = {}) {
   registerImport(router, db);
   registerReports(router, db);
   registerStock(router, db);
+  registerCash(router, db);
 
   // حماية بكلمة مرور: إن وُضع APP_PASSWORD في إعدادات التشغيل (Secrets) يطلب المتصفح كلمة المرور قبل فتح أي صفحة أو بيانات.
   const password = (aiOpts.env || process.env).APP_PASSWORD || '';

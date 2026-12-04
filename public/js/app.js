@@ -9,12 +9,13 @@ import { vouchersPage } from './pages/vouchers.js';
 import { assistantPage } from './pages/assistant.js';
 import { reportsPage } from './pages/reports.js';
 import { stocktakePage } from './pages/stocktake.js';
+import { cashPage } from './pages/cash.js';
 import { icon, autoIcons, NAV_ICONS } from './icons.js';
 import { openHelp } from './help.js';
 import { api } from './api.js';
 import { notifications, onNotification } from './ui.js';
 
-const routes = { assistant: assistantPage, sales: salesPage, purchases: purchasesPage, returns: vouchersPage, invoices: invoicesPage, items: itemsPage, definitions: definitionsPage, reports: reportsPage, stocktake: stocktakePage };
+const routes = { assistant: assistantPage, sales: salesPage, purchases: purchasesPage, returns: vouchersPage, invoices: invoicesPage, items: itemsPage, definitions: definitionsPage, reports: reportsPage, stocktake: stocktakePage, cash: cashPage };
 const HOME = 'sales';
 const view = document.getElementById('view');
 let cleanup = null;
