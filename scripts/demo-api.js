@@ -276,6 +276,8 @@ function handle(method, path, body = {}) {
 
   if (head === 'alerts') return systemAlerts();
   if (head === 'dashboard') return dashboard();
+  if (head === 'reports' && !second) return [{ key: 'demo', group: 'التقارير', title: 'التقارير في البرنامج الفعلي', hint: '', filters: [] }];
+  if (head === 'reports') return { key: 'demo', title: 'التقارير', hint: 'التقارير (النواقص، المنتهية، عديمة الحركة، المبيعات، الأرباح، الضريبة وغيرها) تعمل في البرنامج الفعلي على Replit.', columns: [], rows: [], totals: {}, params: {} };
   if (head === 'ai' && second === 'status') return { enabled: false };
   if (head === 'ai') fail('خصائص الذكاء الاصطناعي تعمل في البرنامج الفعلي بعد إضافة مفتاح ANTHROPIC_API_KEY، وليست في النسخة التجريبية.');
   if (head === 'purchases' && method === 'POST') return savePurchase(body);

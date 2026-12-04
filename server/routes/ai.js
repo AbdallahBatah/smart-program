@@ -3,6 +3,7 @@
 // الذكاء الاصطناعي يُستخدم للشرح والإرشاد: تعارض الأدوية، معلومات المادة، الأسئلة، وقراءة فاتورة المورد.
 // لا يُرسل إلى النموذج اسم مريض ولا بيانات شخصية: أسماء المواد والأرقام فقط.
 import { bad, readJson } from '../http.js';
+import { DOC_TAX } from './reports.js';
 import { aiConfig, aiEnabled, callClaude, jsonOf, runWithTools } from '../ai.js';
 
 const iso = (d) => d.toISOString().slice(0, 10);
@@ -19,8 +20,8 @@ export function registerAi(router, db, opts = {}) {
   // ---------- بيانات مشتركة ----------
   const salesSummary = (from, to) => {
     const r = one(
-      `SELECT COUNT(*) AS invoices, COALESCE(SUM(total_fils), 0) AS total, COALESCE(SUM(tax_fils), 0) AS tax, COALESCE(SUM(cost_fils), 0) AS cost
-       FROM documents WHERE type = 'sale' AND status = 'posted' AND doc_date BETWEEN ? AND ?`, from, to);
+      `SELECT COUNT(*) AS invoices, COALESCE(SUM(d.total_fils), 0) AS total, COALESCE(SUM(${DOC_TAX}), 0) AS tax, COALESCE(SUM(d.cost_fils), 0) AS cost
+       FROM documents d WHERE d.type = 'sale' AND d.status = 'posted' AND d.doc_date BETWEEN ? AND ?`, from, to);
     const ret = one(`SELECT COALESCE(SUM(total_fils), 0) AS total FROM documents WHERE type = 'sale_return' AND status = 'posted' AND doc_date BETWEEN ? AND ?`, from, to);
     return { from, to, invoices: r.invoices, total_fils: r.total, tax_fils: r.tax, cost_fils: r.cost, returns_fils: ret.total, profit_fils: r.total - r.tax - r.cost };
   };

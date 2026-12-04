@@ -121,3 +121,22 @@ test('كلمة المرور: بلا ترويسة يُرفض الطلب، وبا�
   assert.equal((await fetch(`${base}/api/lookups`, auth('سر123'))).status, 200);
   await new Promise((r) => server.close(r));
 });
+
+test('التقارير: كل تقرير يعمل ويعيد أعمدة ومجاميع', async () => {
+  const { call, db, a, close } = await start([], {});
+  const lot = db.prepare('SELECT id FROM lots WHERE item_id = ?').get(a.id);
+  await call('POST', '/api/sales', { lines: [{ item_id: a.id, lot_id: lot.id, qty: '2' }] });
+  const list = (await call('GET', '/api/reports')).body;
+  assert.ok(list.length >= 15);
+  for (const r of list) {
+    const res = await call('GET', `/api/reports/${r.key}?from=2020-01-01&to=2099-12-31&days=60`);
+    assert.equal(res.status, 200, r.key);
+    assert.ok(Array.isArray(res.body.rows), r.key);
+  }
+  const sales = (await call('GET', '/api/reports/item_sales?from=2020-01-01&to=2099-12-31')).body;
+  assert.equal(sales.totals.total_fils, 6000);
+  const near = (await call('GET', '/api/reports/near_expiry?days=60')).body;
+  assert.equal(near.rows.length, 1);
+  assert.equal((await call('GET', '/api/reports/nope')).status, 404);
+  await close();
+});
