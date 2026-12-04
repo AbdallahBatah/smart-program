@@ -1,0 +1,44 @@
+// خطأ من الخادم برسالته العربية واسم الحقل المعني إن وجد.
+export class ApiError extends Error {
+  constructor(message, field = null, status = 0) {
+    super(message);
+    this.field = field;
+    this.status = status;
+  }
+}
+
+async function request(method, path, body) {
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new ApiError('تعذّر الاتصال بالخادم. تأكد أن البرنامج يعمل ثم أعد المحاولة.');
+  }
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    /* رد بلا محتوى */
+  }
+  if (!res.ok) throw new ApiError(data?.error || 'حدث خطأ غير متوقع', data?.field, res.status);
+  return data;
+}
+
+export const api = {
+  get: (path) => request('GET', path),
+  post: (path, body) => request('POST', path, body),
+  put: (path, body) => request('PUT', path, body),
+  del: (path) => request('DELETE', path),
+};
+
+// القوائم المشتركة (ضرائب، تصنيفات، رفوف، أسماء علمية، موردون) تُحمَّل مرة وتُحدَّث عند التغيير.
+export const lookups = { taxes: [], categories: [], shelves: [], scientific_names: [], suppliers: [], settings: {} };
+
+export async function refreshLookups() {
+  Object.assign(lookups, await api.get('/api/lookups'));
+  return lookups;
+}

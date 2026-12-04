@@ -1,0 +1,46 @@
+import { createServer } from 'node:http';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openDb } from './db.js';
+import { createRouter, HttpError, sendJson, serveStatic } from './http.js';
+import { registerLookups } from './routes/lookups.js';
+import { registerItems } from './routes/items.js';
+
+const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
+
+export function createApp(db = openDb()) {
+  const router = createRouter();
+  registerLookups(router, db);
+  registerItems(router, db);
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    try {
+      if (url.pathname.startsWith('/api/')) {
+        const found = router.match(req.method, url.pathname);
+        if (!found) throw new HttpError(404, 'المسار غير موجود');
+        const result = await found.handler({ req, params: found.params, query: url.searchParams });
+        return sendJson(res, 200, result);
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'الطريقة غير مسموحة');
+      if (serveStatic(res, publicDir, url.pathname)) return;
+      // مسارات الواجهة تعيد الصفحة الرئيسية.
+      if (!serveStatic(res, publicDir, '/index.html')) throw new HttpError(404, 'الصفحة غير موجودة');
+    } catch (err) {
+      if (err instanceof HttpError) {
+        return sendJson(res, err.status, { error: err.message, field: err.field });
+      }
+      console.error(err);
+      sendJson(res, 500, { error: 'حدث خطأ غير متوقع في الخادم' });
+    }
+  });
+  return { server, db };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const port = Number(process.env.PORT) || 3000;
+  const { server } = createApp();
+  server.listen(port, '0.0.0.0', () => {
+    console.log(`نظام الصيدلية يعمل على http://localhost:${port}`);
+  });
+}
