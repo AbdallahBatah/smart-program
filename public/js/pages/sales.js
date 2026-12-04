@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { h, money, formatDate, toast, setChildren, crudToolbar, confirmDialog } from '../ui.js';
+import { h, money, formatDate, toast, setChildren, crudToolbar, confirmDialog, promptDialog } from '../ui.js';
 import { takeEdit } from '../edit-bus.js';
 import { checkInteractions } from '../ai-tools.js';
 import { sendToEinv, einvSubmitted } from '../jofotara-ui.js';
@@ -8,7 +8,9 @@ import { calcSale, parseSaleQty } from '../docs-calc.js';
 import { itemPicker } from '../item-picker.js';
 import { PAY_LABEL, openDocument, documentsChanged } from './documents.js';
 import { printDocument } from '../print.js';
-import { openPriceCheck } from './item-tools.js';
+import { openPriceCheck, openMovements } from './item-tools.js';
+import { openQuickSearch, openCashSummary } from '../insights-ui.js';
+import { recordLocalSale } from '../offline.js';
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const UNIT_LABEL = { strip: 'شريط', pill: 'حبة' };
@@ -158,10 +160,11 @@ export async function salesPage(view) {
           h('div', { class: 'item-sub' }, h('span', { class: 'num' }, `انتهاء ${formatDate(l.lot.expiry)}  |  الرصيد ${l.lot.qty_text}`),
             l.item.scientific_name ? ` | ${l.item.scientific_name}` : '')),
         h('td', {}, qty, unitBox), priceCell, h('td', {}, disc), l.totalCell,
+        h('td', {}, h('button', { class: 'btn small', type: 'button', title: 'كشف حركة المادة: مبيعاتها وتواريخ بيعها وباقي حركاتها', onclick: () => openMovements(l.item) }, 'الحركة')),
         h('td', {}, h('button', { class: 'x', type: 'button', 'aria-label': `حذف ${l.item.name}`, onclick: () => { t.lines = t.lines.filter((x) => x !== l); draw(); } }, '×')));
     }));
     setChildren(tableWrap, h('table', { class: 'lines' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'المادة'), h('th', {}, 'الكمية'), h('th', { class: 'end' }, 'السعر'), h('th', {}, 'خصم %'), h('th', { class: 'end' }, 'المجموع'), h('th', {}))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'المادة'), h('th', {}, 'الكمية'), h('th', { class: 'end' }, 'السعر'), h('th', {}, 'خصم %'), h('th', { class: 'end' }, 'المجموع'), h('th', {}), h('th', {}))),
       tbody));
   }
 
@@ -276,6 +279,7 @@ export async function salesPage(view) {
     }
     try {
       const doc = await api.post('/api/sales', {
+        account_password: forced?.accountPassword,
         replace_id: t.editDoc?.id, party_name: forced?.party || t.party, discount: discount(), payments, insurance: forced?.insurance || (t.patient ? { patient_id: t.patient.id } : undefined), redeem_points: t.redeem || undefined,
         lines: t.lines.map((l) => ({ item_id: l.item.id, lot_id: l.lot.id, qty: l.qty, unit: l.unit, discount_pct: Number(l.disc) || 0 })),
       });
@@ -283,6 +287,7 @@ export async function salesPage(view) {
       lastSaved = { doc, change: got > doc.total_fils && payments.some((p) => p.method === 'cash') ? got - doc.total_fils : 0 };
       toast(t.editDoc ? `عُدّلت الفاتورة ${doc.number} وأصبحت قيمتها ${money(doc.total_fils)}` : `حُفظت الفاتورة ${doc.number} بقيمة ${money(doc.total_fils)}`);
       lastSaved.edited = !!t.editDoc;
+      recordLocalSale(doc);
       documentsChanged();
       for (const name of doc.controlled_items || []) toast(`«${name}» دواء مراقب: سجّل بيانات الوصفة.`, 'warning');
       tabs.splice(activeTab, 1);
@@ -291,6 +296,11 @@ export async function salesPage(view) {
       draw();
       loadToday();
     } catch (err) {
+      // حساب ذمم له كلمة سر: تُطلب ثم يُعاد الحفظ بها.
+      if (err.field === 'account_password') {
+        return promptDialog({ title: 'كلمة سر الحساب', label: err.message, value: '', saveLabel: 'متابعة البيع', type: 'password',
+          save: async (value) => { await pay(method, { ...(forced || {}), payments, accountPassword: value }); } });
+      }
       toast(err.message, 'error');
     }
   }
@@ -527,6 +537,10 @@ export async function salesPage(view) {
     }
   }
 
+  // مادة اختيرت من البحث السريع: تُحمَّل كاملة ثم تُضاف كما لو اختيرت من خانة المواد.
+  async function addFromSearch(row) {
+    try { await addItem(await api.get(`/api/items/${row.id}`)); } catch (err) { toast(err.message, 'error'); }
+  }
   const crud = crudToolbar({
     new: { title: 'فاتورة جديدة لزبون آخر', key: 'Alt+N', run: () => openTab() },
     edit: { title: 'فتح آخر فاتورة محفوظة: تنقّل بالأسهم ثم اضغط «تعديل»', run: () => openLastSale() },
@@ -569,6 +583,8 @@ export async function salesPage(view) {
     if (document.querySelector('dialog[open]')) return;
     if (document.getElementById('drawer-root').childElementCount) return;
     if (e.key === 'F2') { e.preventDefault(); picker.focus(); }
+    else if (e.key === 'F3') { e.preventDefault(); openQuickSearch({ onItem: addFromSearch }); }
+    else if (e.key === 'F4') { e.preventDefault(); openCashSummary(); }
     else if (e.key === 'F6') { e.preventDefault(); checkInteractions(tab().lines.map((l) => l.item.id)); }
     else if (e.key === 'F7') { e.preventDefault(); openPriceCheck(); }
     else if (e.key === 'F8') { e.preventDefault(); if (lastSaved) printDocument(lastSaved.doc, 'thermal'); else toast('لا فاتورة محفوظة في هذه الجلسة لطباعتها.', 'info'); }
@@ -583,7 +599,10 @@ export async function salesPage(view) {
       h('button', { class: 'btn small', title: 'يفحص المساعد الذكي تعارض الأدوية بين مواد هذه الفاتورة', onclick: () => checkInteractions(tab().lines.map((l) => l.item.id)) }, 'فحص التعارض', h('kbd', {}, 'F6')),
       h('button', { class: 'btn small', title: 'عرض السعر والرصيد والبدائل بلا إنشاء فاتورة', onclick: openPriceCheck }, 'فحص سعر', h('kbd', {}, 'F7')),
       h('button', { class: 'btn small', title: 'عرض آخر فاتورة بيع والتنقل بين الفواتير بالأسهم', onclick: openLastSale }, 'آخر فاتورة')),
-    h('div', { class: 'crud-bar' }, crud.el, editingNote),
+    h('div', { class: 'crud-bar' }, crud.el,
+      h('button', { class: 'btn', type: 'button', title: 'بحث عن مادة أو فاتورة بأي حقل', onclick: () => openQuickSearch({ onItem: addFromSearch }) }, 'بحث سريع', h('kbd', {}, 'F3')),
+      h('button', { class: 'btn', type: 'button', title: 'ملخص حركات الصندوق للوردية: نقدي وذمم وبطاقة وكليك', onclick: () => openCashSummary() }, 'ملخص الصندوق', h('kbd', {}, 'F4')),
+      editingNote),
     tabBar,
     h('div', { class: 'pos' },
       h('div', {}, h('div', { style: 'margin-bottom:10px' }, picker.el), tableWrap),

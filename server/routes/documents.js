@@ -3,6 +3,8 @@ import { audit, getSetting, setSetting, tx } from '../db.js';
 import { bad, notFound, intParam, readJson } from '../http.js';
 import { calcPurchase, calcSale, parseSaleQty, formatSaleQty } from '../../public/js/docs-calc.js';
 import { stockText } from './items.js';
+import { checkCreditParty } from './insights.js';
+import { seesAllShifts, shiftSince } from '../shift.js';
 
 export const PREFIX = { purchase: 'PUR', stock_in: 'IN', sale: 'SAL', sale_return: 'RSL', purchase_return: 'RPU', stock_out: 'OUT', dispose: 'DSP', stocktake: 'STK', receipt: 'RCV', payment: 'PAY' };
 export const TYPE_LABEL = {
@@ -356,6 +358,7 @@ export function registerDocuments(router, db) {
     const paid = payments.reduce((s, p) => s + p.amount_fils, 0);
     if (paid !== calc.total_fils) throw bad(`مجموع الدفعات ${(paid / 1000).toFixed(3)} لا يساوي قيمة الفاتورة ${(calc.total_fils / 1000).toFixed(3)}`, 'payments');
     if (payments.some((p) => p.method === 'credit') && !partyName) throw bad('البيع بالذمم يحتاج اسم الحساب', 'party_name');
+    if (payments.some((p) => p.method === 'credit')) checkCreditParty(db, partyName, body.account_password);
 
     const id = tx(db, () => {
       // عند التعديل يُعاد رصيد الفاتورة القديمة أولاً، ثم يُتحقق من الرصيد للكميات الجديدة.
@@ -436,6 +439,17 @@ export function registerDocuments(router, db) {
         args[param] = query.get(param);
       }
     }
+    for (const [param, col] of [['user', 'd.user_name'], ['party', 'd.party_name']]) {
+      const v = (query.get(param) || '').trim();
+      if (v) { where.push(`${col} LIKE :${param}`); args[param] = `%${v}%`; }
+    }
+    if (PAY_METHODS.includes(query.get('pay')) || query.get('pay') === 'split') { where.push('d.pay_mode = :pay'); args.pay = query.get('pay'); }
+    const restricted = !seesAllShifts();
+    if (restricted) {
+      where.push("(d.type NOT IN ('sale', 'sale_return') OR (d.created_at > :since AND d.legacy = 0) OR d.number = :exact)");
+      args.since = shiftSince(db);
+      args.exact = q;
+    }
     const limit = Math.min(200, Math.max(1, Number(query.get('limit')) || 50));
     const offset = Math.max(0, Number(query.get('offset')) || 0);
     const from = `FROM documents d LEFT JOIN suppliers s ON s.id = d.supplier_id WHERE ${where.join(' AND ')}`;
@@ -449,22 +463,24 @@ export function registerDocuments(router, db) {
       )
       .all(args)
       .map((r) => ({ ...r, type_label: TYPE_LABEL[r.type] }));
-    return { ...totals, limit, offset, rows };
+    return { ...totals, limit, offset, rows, restricted };
   });
 
   // ملخص مبيعات اليوم لشاشة البيع.
   router.get('/api/sales/today', () => {
     const now = today();
+    // من لا يرى كل الورديات يظهر له مجموع ورديته الحالية فقط.
+    const since = seesAllShifts() ? '2000-01-01 00:00:00' : shiftSince(db);
     const head = db
-      .prepare("SELECT COUNT(*) AS count, COALESCE(SUM(total_fils), 0) AS total_fils FROM documents WHERE type = 'sale' AND status = 'posted' AND legacy = 0 AND doc_date = ?")
-      .get(now);
+      .prepare("SELECT COUNT(*) AS count, COALESCE(SUM(total_fils), 0) AS total_fils FROM documents WHERE type = 'sale' AND status = 'posted' AND legacy = 0 AND doc_date = ? AND created_at > ?")
+      .get(now, since);
     const methods = db
       .prepare(
         `SELECT p.method, COALESCE(SUM(p.amount_fils), 0) AS amount_fils FROM document_payments p
-         JOIN documents d ON d.id = p.document_id WHERE d.type = 'sale' AND d.status = 'posted' AND d.doc_date = ? GROUP BY p.method`
+         JOIN documents d ON d.id = p.document_id WHERE d.type = 'sale' AND d.status = 'posted' AND d.doc_date = ? AND d.created_at > ? GROUP BY p.method`
       )
-      .all(now);
-    return { date: now, ...head, methods };
+      .all(now, since);
+    return { date: now, ...head, methods, shift_only: !seesAllShifts() };
   });
 
   router.get('/api/documents/:id', ({ params }) => loadDocument(db, intParam(params.id)));

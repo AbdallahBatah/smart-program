@@ -3,6 +3,7 @@ import { bad, notFound, intParam, readJson } from '../http.js';
 import { calcSale, parseSaleQty } from '../../public/js/docs-calc.js';
 import { nextNumber, loadDocument, TYPE_LABEL } from './documents.js';
 import { stockText } from './items.js';
+import { seesAllShifts, shiftSince } from '../shift.js';
 
 // أسباب سند الإخراج وسند الإتلاف: تظهر مستقلة في التقارير.
 export const REASONS = {
@@ -233,13 +234,20 @@ export function registerVouchers(router, db) {
     const item = db.prepare('SELECT id, name, code, strips_per_box, pills_per_strip FROM items WHERE id = ?').get(id);
     if (!item) throw notFound('المادة غير موجودة');
     const perBox = perBoxOf(item);
-    const limit = Math.min(1000, Math.max(1, Number(query.get('limit')) || 300));
-    const rows = db
+    const limit = Math.min(2000, Math.max(1, Number(query.get('limit')) || 500));
+    const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+    const from = isDay(query.get('from')) ? query.get('from') : null;
+    const to = isDay(query.get('to')) ? query.get('to') : null;
+    const user = (query.get('user') || '').trim().toLowerCase();
+    const party = (query.get('party') || '').trim().toLowerCase();
+    const { stock } = db.prepare('SELECT COALESCE(SUM(qty_base), 0) AS stock FROM lots WHERE item_id = ?').get(id);
+    // كل حركات المادة بترتيبها الزمني لحساب الرصيد بعد كل حركة، ثم تُطبَّق الفلاتر.
+    const every = db
       .prepare(
-        `SELECT d.id AS document_id, d.type, d.number, d.doc_date, d.doc_time, d.legacy, d.party_name, d.user_name, s.name AS supplier_name,
-                l.qty_base, l.bonus_base, l.expiry, l.price_fils, l.total_fils
+        `SELECT d.id AS document_id, d.type, d.number, d.doc_date, d.doc_time, d.legacy, d.party_name, d.user_name, d.notes, d.created_at, s.name AS supplier_name,
+                l.qty_base, l.bonus_base, l.expiry, l.price_fils, l.unit_price_fils, l.total_fils
          FROM document_lines l JOIN documents d ON d.id = l.document_id LEFT JOIN suppliers s ON s.id = d.supplier_id
-         WHERE l.item_id = ? AND d.status = 'posted' ORDER BY d.doc_date DESC, d.id DESC LIMIT ${limit}`
+         WHERE l.item_id = ? AND d.status = 'posted' ORDER BY d.doc_date, d.id, l.id`
       )
       .all(id)
       .map((r) => {
@@ -249,19 +257,31 @@ export function registerVouchers(router, db) {
         const qty = Math.abs(signed);
         return { ...r, type_label: TYPE_LABEL[r.type], in_text: incoming ? stockText(qty, perBox) : '', out_text: incoming ? '' : stockText(qty, perBox), signed_base: incoming ? qty : -qty };
       });
-    const totals = db
-      .prepare(
-        `SELECT d.type, SUM(l.qty_base + l.bonus_base) AS qty FROM document_lines l JOIN documents d ON d.id = l.document_id
-         WHERE l.item_id = ? AND d.status = 'posted' GROUP BY d.type`
-      )
-      .all(id);
-    const inBase = totals.filter((t) => IN_TYPES.includes(t.type) || t.type === 'stocktake').reduce((s, t) => s + t.qty, 0);
-    const outBase = totals.filter((t) => !IN_TYPES.includes(t.type) && t.type !== 'stocktake').reduce((s, t) => s + t.qty, 0);
-    const { stock } = db.prepare('SELECT COALESCE(SUM(qty_base), 0) AS stock FROM lots WHERE item_id = ?').get(id);
+    // الرصيد الحالي معروف، فيُحسب رصيد كل حركة رجوعاً منه.
+    let running = stock;
+    for (let i = every.length - 1; i >= 0; i--) {
+      every[i].balance_text = stockText(running, perBox);
+      running -= every[i].signed_base;
+    }
+    const restricted = !seesAllShifts();
+    const since = restricted ? shiftSince(db) : null;
+    const rows = every.filter((r) =>
+      (!from || r.doc_date >= from) && (!to || r.doc_date <= to)
+      && (!user || String(r.user_name || '').toLowerCase().includes(user))
+      && (!party || String(r.party_name || r.supplier_name || '').toLowerCase().includes(party))
+      // من لا يرى كل الورديات: حركات البيع من ورديته فقط.
+      && (!restricted || !['sale', 'sale_return'].includes(r.type) || (r.legacy === 0 && r.created_at > since)));
+    const inBase = rows.filter((r) => r.signed_base > 0).reduce((s, r) => s + r.signed_base, 0);
+    const outBase = rows.filter((r) => r.signed_base < 0).reduce((s, r) => s - r.signed_base, 0);
+    const byType = new Map();
+    for (const r of rows) byType.set(r.type, (byType.get(r.type) || 0) + Math.abs(r.signed_base));
+    const full = db.prepare(`SELECT i.code, i.name, i.sale_fils, s.name AS supplier, sn.name AS scientific, t.rate_pct AS tax_pct
+      FROM items i LEFT JOIN suppliers s ON s.id = i.supplier_id LEFT JOIN scientific_names sn ON sn.id = i.scientific_id LEFT JOIN tax_rates t ON t.id = i.tax_id WHERE i.id = ?`).get(id);
     return {
-      item, rows,
+      item: { ...item, ...full }, rows: rows.reverse().slice(0, limit), count: rows.length, restricted,
       in_text: stockText(inBase, perBox), out_text: stockText(outBase, perBox), stock_text: stockText(stock, perBox),
-      by_type: totals.map((t) => ({ type: t.type, type_label: TYPE_LABEL[t.type], qty_text: stockText(t.qty, perBox) })),
+      sold_fils: rows.filter((r) => r.type === 'sale').reduce((s, r) => s + r.total_fils, 0),
+      by_type: [...byType].map(([type, qty]) => ({ type, type_label: TYPE_LABEL[type], qty_text: stockText(qty, perBox) })),
     };
   });
 }

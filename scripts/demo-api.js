@@ -277,13 +277,28 @@ function handle(method, path, body = {}) {
   if (head === 'alerts') return systemAlerts();
   if (head === 'me') return { has_users: false, user: null, permissions: {}, roles: {} };
   if (head === 'dashboard') return dashboard();
+  if (head === 'reports-x' && second === 'series') {
+    const byDay = new Map();
+    for (const d of db.docs.filter((x) => x.type === 'sale' || x.type === 'purchase')) {
+      const p = byDay.get(d.doc_date) || { k: d.doc_date, invoices: 0, sales_fils: 0, net_fils: 0, gain_fils: 0, purchases_fils: 0 };
+      if (d.type === 'sale') { p.invoices++; p.sales_fils += d.total_fils; p.net_fils += d.total_fils - (d.tax_fils || 0); p.gain_fils += d.total_fils - (d.tax_fils || 0) - (d.cost_fils || 0); } else p.purchases_fils += d.total_fils;
+      byDay.set(d.doc_date, p);
+    }
+    return { group: 'day', points: [...byDay.values()].sort((a, b) => a.k.localeCompare(b.k)), methods: [{ method: 'cash', label: 'نقدي', amount_fils: db.docs.filter((x) => x.type === 'sale').reduce((n, x) => n + x.total_fils, 0) }] };
+  }
+  if (head === 'quick-search') {
+    const q = (url.searchParams.get('q') || '').toLowerCase();
+    if (url.searchParams.get('kind') === 'invoice') return { kind: 'invoice', rows: db.docs.filter((d) => d.type === 'sale' && `${d.number} ${d.party_name || ''}`.toLowerCase().includes(q)).slice(0, 50) };
+    return { kind: 'item', rows: db.items.filter((i) => `${i.name} ${i.code || ''}`.toLowerCase().includes(q)).slice(0, 50).map((i) => ({ id: i.id, code: i.code, name: i.name, sale_fils: i.sale_fils, boxes: 0 })) };
+  }
+  if (head === 'reports-x' || head === 'cash-summary' || head === 'parties') fail('هذه الشاشة (الأرباح والخسائر، ملخص الصندوق، تعريف الحسابات) تعمل في البرنامج الفعلي على Replit، وليست في النسخة التجريبية.');
   if (head === 'insurance' || head === 'patients') fail('التأمين والمرضى يعملان في البرنامج الفعلي على Replit، وليسا في النسخة التجريبية.');
   if (head === 'cash') fail('الصندوق وسندات القبض والصرف وإغلاق الوردية تعمل في البرنامج الفعلي على Replit، وليست في النسخة التجريبية.');
   if (head === 'stocktake' || (head === 'items' && (second === 'bulk-price' || third === 'merge'))) fail('الجرد والدمج وتعديل الأسعار بالجملة تعمل في البرنامج الفعلي على Replit، وليست في النسخة التجريبية.');
   if (head === 'reports' && !second) return [{ key: 'demo', group: 'التقارير', title: 'التقارير في البرنامج الفعلي', hint: '', filters: [] }];
   if (head === 'reports') return { key: 'demo', title: 'التقارير', hint: 'التقارير (النواقص، المنتهية، عديمة الحركة، المبيعات، الأرباح، الضريبة وغيرها) تعمل في البرنامج الفعلي على Replit.', columns: [], rows: [], totals: {}, params: {} };
   if (head === 'ai' && second === 'status') return { enabled: false };
-  if (head === 'ai') fail('خصائص الذكاء الاصطناعي تعمل في البرنامج الفعلي بعد إضافة مفتاح ANTHROPIC_API_KEY، وليست في النسخة التجريبية.');
+  if (head === 'ai') fail('خصائص الذكاء الاصطناعي تعمل في البرنامج الفعلي بعد إضافة مفتاح GEMINI_API_KEY، وليست في النسخة التجريبية.');
   if (head === 'purchases' && method === 'POST') return savePurchase(body);
   if (head === 'sales' && second === 'today') return salesToday();
   if (head === 'sales' && method === 'POST') return saveSale(body);

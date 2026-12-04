@@ -8,7 +8,7 @@ import { currentUser } from './context.js';
 export const PERMISSIONS = {
   sales: 'البيع', purchases: 'المشتريات وسندات الإدخال', returns: 'المرتجعات وسندات الإخراج والإتلاف', docs_delete: 'حذف المستندات',
   see_cost: 'رؤية الكلفة والربح في المواد والفواتير', items_edit: 'تعديل المواد والأسعار', stocktake: 'الجرد', cash: 'الصندوق وإغلاق الوردية', reports: 'التقارير ولوحة المؤشرات (تُظهر الكلفة والربح)',
-  insurance: 'التأمين والمطالبات وتعريف المرضى', accounting: 'المحاسبة (القيود والقوائم المالية)', ai: 'المساعد الذكي', definitions: 'التعريفات والإعدادات ونقل البيانات', users: 'إدارة المستخدمين',
+  insurance: 'التأمين والمطالبات وتعريف المرضى', accounting: 'المحاسبة (القيود والقوائم المالية)', ai: 'المساعد الذكي', all_shifts: 'رؤية مبيعات كل الورديات (بدونها يرى ورديته فقط)', definitions: 'التعريفات والإعدادات ونقل البيانات', users: 'إدارة المستخدمين',
 };
 export const ROLES = {
   admin: { label: 'مدير', permissions: Object.keys(PERMISSIONS) },
@@ -40,6 +40,7 @@ export function requiredPermission(method, path) {
   if (path.startsWith('/api/jofotara/settings')) return write ? 'definitions' : null;
   if (path.startsWith('/api/jofotara')) return 'sales';
   if (path.startsWith('/api/accounting')) return 'accounting';
+  if (path.startsWith('/api/parties')) return write ? 'definitions' : null;
   if (path.startsWith('/api/reports') || path.startsWith('/api/dashboard')) return 'reports';
   if (path.startsWith('/api/ai')) return 'ai';
   return null;
@@ -75,6 +76,10 @@ export function createAuth(db, env = process.env) {
     if (!user) throw new HttpError(401, 'سجّل الدخول أولاً');
     const need = requiredPermission(method, path);
     if (need && !user.permissions.includes(need)) throw new HttpError(403, `لا تملك صلاحية «${PERMISSIONS[need]}». راجع المدير.`);
+    // التقارير ولوحة المؤشرات والمحاسبة تعرض مبيعات كل الفترات، فتحتاج صلاحية «كل الورديات» أيضاً.
+    if (/^\/api\/(reports|dashboard|accounting)/.test(path) && user.role !== 'admin' && !user.permissions.includes('all_shifts')) {
+      throw new HttpError(403, `هذه الشاشة تعرض مبيعات كل الورديات وتحتاج صلاحية «${PERMISSIONS.all_shifts}». راجع المدير.`);
+    }
     return user;
   }
 

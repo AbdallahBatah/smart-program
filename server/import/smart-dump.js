@@ -6,7 +6,7 @@ import { PREFIX } from '../routes/documents.js';
 import { stockText } from '../routes/items.js';
 
 const TABLES = [
-  'ITEMS', 'ITEMCODE', 'GENERICS', 'ACCOUNTS', 'USERS',
+  'ITEMS', 'ITEMCODE', 'GENERICS', 'ACCOUNTS', 'ACCOUNTDETAILS', 'USERS',
   'S_INVOICES', 'SALE', 'P_INVOICES', 'PURCHASE', 'I_INVOICES', 'INPUT',
   'O_INVOICES', 'OUTPUT', 'RS_INVOICES', 'RSALES', 'RP_INVOICES', 'RPURCHASE', 'PAYMENT', 'RECEIPT',
 ];
@@ -171,6 +171,7 @@ export function prepareSmartDump(buffer) {
           sale_fils: isSaleSide ? null : fils(l.SALEPRICE),
           discount_pct: parseFloat(clean(l.DISCOUNT)) || 0,
           tax_pct: Number(l.TAX) || 0, tax_fils: fils(l.TAXAMOUNT), total_fils: total,
+          // كلفة المبيعات كما في كشف أرباح Smart: متوسط الكلفة المسجل على السطر × الكمية.
           cost_fils: isSaleSide ? Math.round((fils(l.AVGCOST || l.COSTPRICE) * qty) / item.per_box) : 0,
         };
       }).filter(Boolean);
@@ -185,7 +186,8 @@ export function prepareSmartDump(buffer) {
         party_name: isSaleSide ? clean(head.PATIENTNAME) || name || null : null,
         ref_no: isSaleSide ? null : head.INVOICENO ? String(head.INVOICENO) : null,
         pay_mode: PAY[head.PAYMODE] || 'cash',
-        gross_fils: lineSum, invoice_discount_fils: isSaleSide ? Math.max(0, lineSum - total) : fils(head.DISCOUNTAMOUNT),
+        // خصم الفاتورة كما سجله Smart (INVDISCAMOUNT)؛ السالب إضافة على الفاتورة. الفرق الباقي عن المدفوع تحمّل تأمين وليس خصماً.
+        gross_fils: lineSum, invoice_discount_fils: isSaleSide ? (head.INVDISCAMOUNT === undefined || head.INVDISCAMOUNT === null ? Math.max(0, lineSum - total) : Math.min(lineSum, fils(head.INVDISCAMOUNT))) : fils(head.DISCOUNTAMOUNT),
         net_fils: total - tax, tax_fils: tax, total_fils: total,
         cost_fils: lines.reduce((s, l) => s + l.cost_fils, 0),
         notes: clean(head.NOTES) || null, user_name: users.get(head.USERORDERS) || null, lines,
@@ -213,7 +215,12 @@ export function prepareSmartDump(buffer) {
   const count = (type) => documents.filter((d) => d.type === type).length;
   const sumOf = (type) => documents.filter((d) => d.type === type).reduce((s, d) => s + d.total_fils, 0);
   const balances = balancesFrom(rows);
+  // تعريف الحسابات: الحقول اللازمة فقط. كلمات السر والأرقام الوطنية لا تُقرأ.
+  const pick = (row, keys) => Object.fromEntries(keys.map((k) => [k, row[k]]));
+  const partyAccounts = rows('ACCOUNTS').map((a) => pick(a, ['ORDERNO', 'ACCOUNTNAME', 'ENGACCOUNTNAME', 'ACCOUNTTYPE', 'PARENTORDERS', 'CODE', 'ACCOUNTNO', 'ACCOUNTLEVEL', 'INITDEBIT', 'INITCREDIT', 'SUPERCUSTOMER', 'BLACKLIST', 'PRIVATEACCOUNT', 'NOTES']));
+  const partyDetails = rows('ACCOUNTDETAILS').map((d) => pick(d, ['ACCOUNTORDERS', 'CARDNO', 'MOBILE', 'PHONE1']));
   return {
+    party_accounts: partyAccounts, party_details: partyDetails,
     items, barcodes, lots, documents, balances,
     summary: {
       supplier_balances: balances.suppliers.length, supplier_balances_fils: balances.suppliers_total_fils,

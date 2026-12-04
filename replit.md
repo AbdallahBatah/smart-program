@@ -16,3 +16,7 @@
 - PostgreSQL keeps the synchronous transaction API using a socket worker and bound SQL translation. Keep transactions synchronous; never hold one across `await`. `BEGIN IMMEDIATE` also obtains a transaction-scoped advisory lock to retain SQLite's serialized write behavior across processes.
 - PostgreSQL backup/recovery is managed under Replit Database → Production → Settings (PITR/scheduled backups); do not build in-app PostgreSQL dump jobs. The old SQLite download is available only for SQLite instances.
 - Run starts local code only; it must not fetch and hard-reset to GitHub.
+
+- New table `parties` (account definitions, migration `016-parties.sql`): after pulling, run `npm run db:prepare:dev` once to create it in development PostgreSQL, then Publish so the schema reaches production. Until it exists the «تعريف الحسابات» screen shows a clear message and everything else keeps working. No existing table was altered.
+- New read-only screens (profit and loss, chart series, cash summary, quick search, item movements) use only existing tables and SQL that passes `translateSql`; aliases are lowercase and no SQLite-only functions are used.
+- Non-admin users without the `all_shifts` permission see only current-shift sales (since the last `shift_closes` row) and cannot open reports, dashboard or accounting.

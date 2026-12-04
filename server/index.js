@@ -17,6 +17,7 @@ import { registerInsurance } from './routes/insurance.js';
 import { registerAccounting } from './routes/accounting.js';
 import { registerJofotara } from './routes/jofotara.js';
 import { registerOffline } from './routes/offline.js';
+import { registerInsights } from './routes/insights.js';
 import { createAuth } from './auth.js';
 import { requestContext, hideCost } from './context.js';
 import { timingSafeEqual } from 'node:crypto';
@@ -40,6 +41,7 @@ export function createApp(db = openDb(), aiOpts = {}) {
   registerAccounting(router, db);
   registerJofotara(router, db, aiOpts);
   registerOffline(router, db, publicDir);
+  registerInsights(router, db);
   const env = aiOpts.env || process.env;
   const auth = createAuth(db, env);
   auth.register(router);

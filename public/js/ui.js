@@ -82,9 +82,9 @@ export function confirmDialog({ title, message, confirmLabel, danger = false }) 
 }
 
 // حوار إدخال نص واحد. save تعيد وعداً، وأي خطأ منها يظهر داخل الحوار.
-export function promptDialog({ title, label, value = '', saveLabel = 'حفظ', save }) {
+export function promptDialog({ title, label, value = '', saveLabel = 'حفظ', save, type = 'text' }) {
   return new Promise((resolve) => {
-    const input = h('input', { type: 'text', value, autocomplete: 'off' });
+    const input = h('input', { type, value, autocomplete: 'off' });
     const error = h('div', { class: 'err' });
     const form = h('form', {
       onsubmit: async (e) => {

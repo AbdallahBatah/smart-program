@@ -1,3 +1,4 @@
+import { importSmartParties } from './insights.js';
 import { DatabaseSync } from 'node:sqlite';
 // استيراد بيانات Smart Pharmacy من داخل البرنامج: يُرفع ملف النسخة الاحتياطية (.dmp) من المتصفح مباشرة إلى الخادم.
 // الملف لا يُحفظ على القرص ولا يُرفع إلى GitHub. كلمات المرور ومفتاح الفوترة داخله لا تُنقل.
@@ -52,11 +53,25 @@ export function registerImport(router, db) {
       // الملف قُرئ وتُحقق منه قبل الحذف. الاستيراد نفسه معاملة واحدة.
       if (current.items || current.documents) {
         tx(db, () => {
+          // ما يشير إلى المستندات والموردين يُفك أولاً: سجل الفوترة ونقاط الفواتير تُحذف، وسندات الصندوق والشيكات تحتفظ باسم المورد.
+          db.prepare('DELETE FROM einv_log').run();
+          db.prepare('DELETE FROM loyalty_moves WHERE document_id IS NOT NULL').run();
+          for (const t of ['cash_vouchers', 'cheques']) {
+            db.prepare(`UPDATE ${t} SET party_name = COALESCE(party_name, (SELECT name FROM suppliers WHERE suppliers.id = ${t}.supplier_id)) WHERE supplier_id IS NOT NULL`).run();
+            db.prepare(`UPDATE ${t} SET supplier_id = NULL WHERE supplier_id IS NOT NULL`).run();
+          }
           for (const t of WIPE) db.prepare(`DELETE FROM ${t}`).run();
           db.prepare("DELETE FROM settings WHERE key LIKE 'seq_%' AND key <> 'seq_einv'").run();
         });
       }
       applySmartDump(db, prepared);
+      // سندات الصندوق والشيكات تُعاد إلى موردها بالاسم بعد إعادة الاستيراد.
+      for (const t of ['cash_vouchers', 'cheques']) {
+        db.prepare(`UPDATE ${t} SET supplier_id = (SELECT id FROM suppliers WHERE suppliers.name = ${t}.party_name) WHERE supplier_id IS NULL AND party_name IS NOT NULL AND EXISTS (SELECT 1 FROM suppliers WHERE suppliers.name = ${t}.party_name)`).run();
+      }
+      let parties = 0;
+      try { parties = tx(db, () => importSmartParties(db, prepared.party_accounts || [], prepared.party_details || [])); } catch { /* جدول الحسابات غير مُنشأ بعد */ }
+      prepared.summary.parties = parties;
       audit(db, { entity: 'import', action: 'smart-dump', after: { items: prepared.summary.items, replaced: current } });
     } catch (err) {
       if (err instanceof HttpError) throw err;

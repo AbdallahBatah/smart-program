@@ -146,23 +146,28 @@ export async function openDocument(id, { saved = null } = {}) {
 
 // قائمة مستندات مع بحث وفلتر تاريخ. تعيد دالة لإعادة التحميل.
 export function documentList(container, { types }) {
-  const state = { q: '', from: '', to: '', type: '', offset: 0 };
+  const state = { q: '', from: '', to: '', type: '', user: '', party: '', pay: '', offset: 0 };
   const search = h('input', { type: 'search', placeholder: 'ابحث برقم السند أو رقم الفاتورة أو الاسم', autocomplete: 'off' });
   const from = h('input', { type: 'date', 'aria-label': 'من تاريخ', style: 'width:auto' });
   const to = h('input', { type: 'date', 'aria-label': 'إلى تاريخ', style: 'width:auto' });
   const typeSelect = types.length > 1
     ? h('select', { 'aria-label': 'النوع' }, h('option', { value: '' }, 'كل الأنواع'), ...types.map(([value, label]) => h('option', { value }, label)))
     : null;
+  // فلاتر إضافية: المستخدم، العميل أو الحساب، طريقة الدفع.
+  const userIn = h('input', { type: 'search', placeholder: 'المستخدم', 'aria-label': 'اسم المستخدم', style: 'width:130px' });
+  const partyIn = h('input', { type: 'search', placeholder: 'العميل / الحساب', 'aria-label': 'اسم العميل', style: 'width:150px' });
+  const paySelect = h('select', { 'aria-label': 'طريقة الدفع', style: 'width:auto' }, h('option', { value: '' }, 'كل طرق الدفع'),
+    ...['cash', 'card', 'cliq', 'wallet', 'credit', 'insurance', 'split'].map((m) => h('option', { value: m }, PAY_LABEL[m])));
   const summary = h('div', { class: 'muted' });
   const wrap = h('div', { class: 'table-wrap' });
   const pager = h('div', { class: 'pager' });
   const showParty = types.some(([t]) => t !== 'sale');
 
-  container.append(h('div', { class: 'toolbar' }, h('div', { class: 'search' }, search), typeSelect, from, to), summary, wrap, pager);
+  container.append(h('div', { class: 'toolbar' }, h('div', { class: 'search' }, search), typeSelect, from, to, userIn, partyIn, paySelect), summary, wrap, pager);
 
   async function load() {
     const params = new URLSearchParams({ type: state.type || types.map(([t]) => t).join(','), limit: PAGE, offset: state.offset });
-    for (const k of ['q', 'from', 'to']) if (state[k]) params.set(k, state[k]);
+    for (const k of ['q', 'from', 'to', 'user', 'party', 'pay']) if (state[k]) params.set(k, state[k]);
     let res;
     try {
       res = await api.get(`/api/documents?${params}`);
@@ -170,8 +175,8 @@ export function documentList(container, { types }) {
       return toast(err.message, 'error');
     }
     setChildren(summary, res.total
-      ? h('span', {}, h('b', { class: 'num' }, res.total), ' مستند بمجموع ', h('b', { class: 'num' }, money(res.total_fils)))
-      : '');
+      ? h('span', {}, h('b', { class: 'num' }, res.total), ' مستند بمجموع ', h('b', { class: 'num' }, money(res.total_fils)), res.restricted ? ' (مبيعات ورديتك الحالية فقط؛ لفاتورة أقدم اكتب رقمها كاملاً)' : '')
+      : res.restricted ? 'تظهر لك مبيعات ورديتك الحالية فقط. لفاتورة أقدم (للمرتجع) اكتب رقمها كاملاً في البحث.' : '');
     summary.style.margin = res.total ? '0 0 8px' : '0';
     if (!res.rows.length) {
       setChildren(wrap, h('div', { class: 'empty' },
@@ -208,6 +213,9 @@ export function documentList(container, { types }) {
   from.addEventListener('change', () => { state.from = from.value; change(); });
   to.addEventListener('change', () => { state.to = to.value; change(); });
   typeSelect?.addEventListener('change', () => { state.type = typeSelect.value; change(); });
+  userIn.addEventListener('change', () => { state.user = userIn.value.trim(); change(); });
+  partyIn.addEventListener('change', () => { state.party = partyIn.value.trim(); change(); });
+  paySelect.addEventListener('change', () => { state.pay = paySelect.value; change(); });
   load();
   reloadVisibleList = load;
   return load;

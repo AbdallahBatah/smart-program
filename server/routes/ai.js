@@ -4,6 +4,7 @@
 // لا يُرسل إلى النموذج اسم مريض ولا بيانات شخصية: أسماء المواد والأرقام فقط.
 import { bad, readJson } from '../http.js';
 import { DOC_TAX } from './reports.js';
+import { LINE_NET } from './insights.js';
 import { aiConfig, aiEnabled, callGemini, jsonOf, runWithTools } from '../ai.js';
 
 const iso = (d) => d.toISOString().slice(0, 10);
@@ -23,7 +24,10 @@ export function registerAi(router, db, opts = {}) {
       `SELECT COUNT(*) AS invoices, COALESCE(SUM(d.total_fils), 0) AS total, COALESCE(SUM(${DOC_TAX}), 0) AS tax, COALESCE(SUM(d.cost_fils), 0) AS cost
        FROM documents d WHERE d.type = 'sale' AND d.status = 'posted' AND d.doc_date BETWEEN ? AND ?`, from, to);
     const ret = one(`SELECT COALESCE(SUM(total_fils), 0) AS total FROM documents WHERE type = 'sale_return' AND status = 'posted' AND doc_date BETWEEN ? AND ?`, from, to);
-    return { from, to, invoices: r.invoices, total_fils: r.total, tax_fils: r.tax, cost_fils: r.cost, returns_fils: ret.total, profit_fils: r.total - r.tax - r.cost };
+    // الربح بطريقة كشف الأرباح: صافي السطور قبل الضريبة وبعد خصم الفاتورة ناقص كلفتها.
+    const net = one(`SELECT COALESCE(SUM(${LINE_NET}), 0) AS n FROM document_lines l JOIN documents d ON d.id = l.document_id
+       WHERE d.type = 'sale' AND d.status = 'posted' AND d.doc_date BETWEEN ? AND ?`, from, to).n;
+    return { from, to, invoices: r.invoices, total_fils: r.total, tax_fils: r.tax, cost_fils: r.cost, returns_fils: ret.total, net_fils: net, profit_fils: net - r.cost };
   };
 
   const topItems = (from, to, limit = 10) =>
@@ -75,12 +79,18 @@ export function registerAi(router, db, opts = {}) {
   const describe = (items) => items.map((i, n) => `${n + 1}. ${i.name}${i.scientific ? ` (المادة الفعالة: ${i.scientific})` : ''}`).join('\n');
 
   // ---------- لوحة المؤشرات (بلا ذكاء اصطناعي) ----------
-  router.get('/api/dashboard', () => {
+  router.get('/api/dashboard', ({ query }) => {
     const now = iso(new Date());
     const monthStart = `${now.slice(0, 7)}-01`;
+    const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+    // فترة اختيارية للمؤشرات والرسم والأكثر مبيعاً. بدونها: آخر 14 يوماً للرسم وآخر 30 يوماً للأكثر مبيعاً.
+    const custom = isDay(query?.get('from')) && isDay(query?.get('to'));
+    const from = custom ? query.get('from') : daysFromNow(-13);
+    const to = custom ? query.get('to') : now;
+    const topLimit = Math.min(2000, Math.max(1, Number(query?.get('top')) || 8));
     const days = all(
       `SELECT doc_date AS date, COUNT(*) AS invoices, SUM(total_fils) AS total_fils FROM documents
-       WHERE type = 'sale' AND status = 'posted' AND doc_date BETWEEN ? AND ? GROUP BY doc_date ORDER BY doc_date`, daysFromNow(-13), now);
+       WHERE type = 'sale' AND status = 'posted' AND doc_date BETWEEN ? AND ? GROUP BY doc_date ORDER BY doc_date`, from, to);
     const stock = one(`SELECT COALESCE(SUM(CAST(ROUND(l.qty_base * 1.0 / ${PER_BOX} * l.cost_fils) AS INTEGER)), 0) AS cost_fils, COUNT(DISTINCT l.item_id) AS items
        FROM lots l JOIN items i ON i.id = l.item_id WHERE l.qty_base > 0`);
     const near = nearExpiry(90, 12);
@@ -92,7 +102,8 @@ export function registerAi(router, db, opts = {}) {
     return {
       date: now, ai_enabled: aiEnabled(opts.env),
       today: salesSummary(now, now), month: salesSummary(monthStart, now), days,
-      top_items: topItems(daysFromNow(-29), now, 8), stock,
+      period: custom ? salesSummary(from, to) : null, from, to,
+      top_items: topItems(custom ? from : daysFromNow(-29), to, topLimit), stock,
       near_expiry: near, near_expiry_total: nearTotal, expired, expired_total: expiredTotal, shortages: shortages(8),
     };
   });

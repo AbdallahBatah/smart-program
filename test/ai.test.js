@@ -211,7 +211,7 @@ test('الصندوق: سندات القبض والصرف، الدرج، وإغل
   assert.equal(d.expected_fils, 100000);
   assert.equal((await call('DELETE', `/api/cash/vouchers/${rcv.body.id}`)).status, 200);
   const profit = (await call('GET', '/api/reports/profit?from=2020-01-01&to=2099-12-31')).body.rows;
-  assert.equal(profit.find((r) => r.label === 'المصاريف').amount_fils, -2500);
+  assert.equal(profit.find((r) => r.label === 'مجموع المصاريف').amount_fils, -2500);
   await close();
 });
 

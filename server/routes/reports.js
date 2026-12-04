@@ -2,6 +2,7 @@
 // أنواع الأعمدة: text، ltr، num (كمية)، money (فلس)، date، pct.
 import { notFound } from '../http.js';
 import { PAYABLES_SQL, RECEIVABLES_SQL } from './accounts.js';
+import { LINE_NET } from './insights.js';
 
 const iso = (d) => d.toISOString().slice(0, 10);
 const PER_BOX = '(MAX(1, i.strips_per_box) * MAX(1, i.pills_per_strip))';
@@ -206,20 +207,19 @@ export const REPORTS = {
   },
   // ---------- الأرباح والضريبة ----------
   profit: {
-    group: 'الأرباح والضريبة', title: 'الأرباح والخسائر', hint: 'مجمل الربح = المبيعات ناقص الضريبة وكلفة البضاعة والمرتجعات والإتلاف. صافي الربح بعد طرح المصاريف المسجلة بسندات الصرف.', filters: ['from', 'to'],
+    group: 'الأرباح والضريبة', title: 'الأرباح والخسائر', hint: 'بترتيب كشف Smart: المبيعات قبل الضريبة وبعد خصم الفاتورة، ناقص كلفتها، ناقص صافي المردودات والإتلاف والمصاريف.', filters: ['from', 'to'],
     columns: [col('label', 'البند'), col('amount_fils', 'المبلغ', 'money')],
-    sql: `WITH s AS (SELECT COALESCE(SUM(total_fils),0) t, COALESCE(SUM(${DOC_TAX}),0) x, COALESCE(SUM(cost_fils),0) c FROM documents d WHERE ${SALES} AND d.doc_date BETWEEN :from AND :to),
-               r AS (SELECT COALESCE(SUM(total_fils),0) t, COALESCE(SUM(${DOC_TAX}),0) x, COALESCE(SUM(cost_fils),0) c FROM documents d WHERE d.type = 'sale_return' AND d.status = 'posted' AND d.doc_date BETWEEN :from AND :to),
-               o AS (SELECT COALESCE(SUM(cost_fils),0) c FROM documents d WHERE d.type = 'dispose' AND d.status = 'posted' AND d.doc_date BETWEEN :from AND :to),
-               e AS (SELECT COALESCE(SUM(amount_fils),0) a FROM cash_vouchers WHERE status = 'posted' AND type = 'payment' AND kind = 'expense' AND doc_date BETWEEN :from AND :to)
-          SELECT 'المبيعات شاملة الضريبة' AS label, s.t AS amount_fils FROM s
-          UNION ALL SELECT 'مرتجعات المبيعات', -r.t FROM r
-          UNION ALL SELECT 'ضريبة المبيعات الصافية', -(s.x - r.x) FROM s, r
-          UNION ALL SELECT 'كلفة البضاعة المباعة', -(s.c - r.c) FROM s, r
-          UNION ALL SELECT 'إتلاف', -o.c FROM o
-          UNION ALL SELECT 'مجمل الربح', (s.t - r.t) - (s.x - r.x) - (s.c - r.c) - o.c FROM s, r, o
-          UNION ALL SELECT 'المصاريف', -e.a FROM e
-          UNION ALL SELECT 'صافي الربح', (s.t - r.t) - (s.x - r.x) - (s.c - r.c) - o.c - e.a FROM s, r, o, e`,
+    sql: `WITH s AS (SELECT COALESCE(SUM(${LINE_NET}),0) AS t, COALESCE(SUM(l.cost_fils),0) AS c FROM document_lines l JOIN documents d ON d.id = l.document_id WHERE ${SALES} AND d.doc_date BETWEEN :from AND :to),
+               r AS (SELECT COALESCE(SUM(${LINE_NET}),0) AS t, COALESCE(SUM(l.cost_fils),0) AS c FROM document_lines l JOIN documents d ON d.id = l.document_id WHERE d.type = 'sale_return' AND d.status = 'posted' AND d.doc_date BETWEEN :from AND :to),
+               o AS (SELECT COALESCE(SUM(cost_fils),0) AS c FROM documents d WHERE d.type = 'dispose' AND d.status = 'posted' AND d.doc_date BETWEEN :from AND :to),
+               e AS (SELECT COALESCE(SUM(amount_fils),0) AS a FROM cash_vouchers WHERE status = 'posted' AND type = 'payment' AND kind = 'expense' AND doc_date BETWEEN :from AND :to)
+          SELECT 'مجموع المبيعات قبل الضريبة' AS label, s.t AS amount_fils FROM s
+          UNION ALL SELECT 'تكلفة المبيعات', -s.c FROM s
+          UNION ALL SELECT 'مجموع مردودات المبيعات', -r.t FROM r
+          UNION ALL SELECT 'تكلفة مردودات المبيعات', r.c FROM r
+          UNION ALL SELECT 'مجموع الإتلاف', -o.c FROM o
+          UNION ALL SELECT 'مجموع المصاريف', -e.a FROM e
+          UNION ALL SELECT 'الربح', s.t - s.c - (r.t - r.c) - o.c - e.a FROM s, r, o, e`,
   },
   tax_summary: {
     group: 'الأرباح والضريبة', title: 'ملخص الضريبة', hint: 'ضريبة المبيعات والمشتريات حسب النسبة، والصافي المستحق. ضريبة مبيعات الأرشيف المنقول تقديرية من نسبة ضريبة المادة.', filters: ['from', 'to'],

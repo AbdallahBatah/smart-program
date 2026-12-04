@@ -45,36 +45,56 @@ export function editLot(item, lot) {
 }
 
 // كشف حركة مادة: كل المستندات التي دخلت أو خرجت بها، ومنها أرشيف البرنامج القديم.
+// كشف حركة مادة: كل حركاتها مع الرصيد بعد كل حركة، وفلاتر التاريخ والمستخدم والجهة.
 export async function openMovements(item) {
   if (window.__DEMO__) return toast(UNAVAILABLE, 'info');
-  let data;
-  try {
-    data = await api.get(`/api/items/${item.id}/movements`);
-  } catch (err) {
-    return toast(err.message, 'error');
-  }
-  const dialog = h('dialog', { class: 'ask', style: 'width:min(920px,96vw)' },
+  const state = { from: '', to: '', user: '', party: '' };
+  const body = h('div', {});
+  const field = (label, key, type = 'text') => h('label', { class: 'rep-field' }, h('span', {}, label),
+    h('input', { type, value: state[key], onchange: (e) => { state[key] = e.target.value; load(); } }));
+  const dialog = h('dialog', { class: 'ask', style: 'width:min(1080px,97vw)' },
     h('h3', {}, 'كشف حركة مادة'),
-    h('p', { class: 'ltr', style: 'font-weight:600' }, data.item.name),
-    h('div', { class: 'saved-facts', style: 'justify-content:flex-start;margin:6px 0 12px' },
-      h('div', {}, h('small', {}, 'الداخل'), h('b', { class: 'num' }, data.in_text)),
-      h('div', {}, h('small', {}, 'الصادر'), h('b', { class: 'num' }, data.out_text)),
-      h('div', {}, h('small', {}, 'الرصيد الحالي'), h('b', { class: 'num' }, data.stock_text)),
-      ...data.by_type.map((t) => h('div', {}, h('small', {}, t.type_label), h('span', { class: 'num' }, t.qty_text)))),
-    data.rows.length
-      ? h('div', { style: 'max-height:52vh;overflow:auto' }, h('table', { class: 'mini' },
-          h('thead', {}, h('tr', {}, h('th', {}, 'التاريخ'), h('th', {}, 'السند'), h('th', {}, 'النوع'), h('th', {}, 'الجهة'),
-            h('th', { class: 'end' }, 'داخل'), h('th', { class: 'end' }, 'صادر'), h('th', { class: 'end' }, 'السعر'), h('th', {}, 'الانتهاء'))),
-          h('tbody', {}, ...data.rows.map((r) => h('tr', { style: 'cursor:pointer', tabIndex: 0, onclick: () => { dialog.close(); openDocument(r.document_id); } },
-            h('td', { class: 'num' }, formatDate(r.doc_date)), h('td', { class: 'num' }, r.number), h('td', {}, r.type_label),
-            h('td', {}, r.supplier_name || r.party_name || ''),
-            h('td', { class: 'end num' }, r.in_text), h('td', { class: 'end num' }, r.out_text),
-            h('td', { class: 'end num' }, money(r.price_fils)), h('td', { class: 'num' }, formatDate(r.expiry)))))))
-      : h('p', { class: 'muted' }, 'لا حركات مسجلة على هذه المادة.'),
+    h('div', { class: 'rep-filters' }, field('من تاريخ', 'from', 'date'), field('إلى تاريخ', 'to', 'date'), field('اسم المستخدم', 'user'), field('اسم العميل أو المورد', 'party'),
+      h('button', { class: 'btn', type: 'button', onclick: () => { Object.assign(state, { from: '', to: '', user: '', party: '' }); dialog.querySelectorAll('.rep-filters input').forEach((i) => { i.value = ''; }); load(); } }, 'كل الحركات')),
+    body,
     h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'إغلاق')));
+  async function load() {
+    let data;
+    try {
+      data = await api.get(`/api/items/${item.id}/movements?${new URLSearchParams(state)}`);
+    } catch (err) {
+      return setChildren(body, h('p', { class: 'ai-error' }, err.message));
+    }
+    const i = data.item;
+    setChildren(body,
+      h('div', { class: 'mv-head' },
+        h('div', {}, h('small', {}, 'المادة'), h('b', { class: 'ltr' }, i.name)), h('div', {}, h('small', {}, 'الرمز'), h('span', { class: 'num' }, i.code || '')),
+        h('div', {}, h('small', {}, 'الاسم العلمي'), h('span', { class: 'ltr' }, i.scientific || '')), h('div', {}, h('small', {}, 'المورد'), h('span', {}, i.supplier || '')),
+        h('div', {}, h('small', {}, 'الضريبة'), h('span', { class: 'num' }, i.tax_pct === null || i.tax_pct === undefined ? '' : `${i.tax_pct}%`)),
+        h('div', {}, h('small', {}, 'الرصيد الحالي'), h('b', { class: 'num' }, data.stock_text))),
+      h('div', { class: 'saved-facts', style: 'justify-content:flex-start;margin:6px 0 12px' },
+        h('div', {}, h('small', {}, 'الداخل'), h('b', { class: 'num' }, data.in_text)),
+        h('div', {}, h('small', {}, 'الصادر'), h('b', { class: 'num' }, data.out_text)),
+        h('div', {}, h('small', {}, 'قيمة المبيعات'), h('b', { class: 'num' }, money(data.sold_fils))),
+        ...data.by_type.map((t) => h('div', {}, h('small', {}, t.type_label), h('span', { class: 'num' }, t.qty_text)))),
+      data.restricted ? h('p', { class: 'muted' }, 'تظهر لك مبيعات ورديتك الحالية فقط.') : null,
+      data.rows.length
+        ? h('div', { style: 'max-height:50vh;overflow:auto' }, h('table', { class: 'mini' },
+            h('thead', {}, h('tr', {}, h('th', {}, 'التاريخ'), h('th', {}, 'الرقم'), h('th', {}, 'النوع'),
+              h('th', { class: 'end' }, 'الداخل'), h('th', { class: 'end' }, 'الصادر'), h('th', { class: 'end' }, 'الرصيد'),
+              h('th', {}, 'الجهة والملاحظات'), h('th', {}, 'المستخدم'), h('th', { class: 'end' }, 'سعر الوحدة'), h('th', {}, 'تاريخ الانتهاء'))),
+            h('tbody', {}, ...data.rows.map((r) => h('tr', { style: 'cursor:pointer', tabIndex: 0, title: 'فتح السند', onclick: () => { dialog.close(); openDocument(r.document_id); } },
+              h('td', { class: 'num' }, formatDate(r.doc_date)), h('td', { class: 'num' }, r.number), h('td', {}, r.type_label),
+              h('td', { class: 'end num' }, r.in_text), h('td', { class: 'end num' }, r.out_text), h('td', { class: 'end num' }, r.balance_text),
+              h('td', {}, [r.supplier_name || r.party_name, r.notes].filter(Boolean).join(' - ')), h('td', {}, r.user_name || ''),
+              h('td', { class: 'end num' }, money(r.unit_price_fils || r.price_fils)), h('td', { class: 'num' }, formatDate(r.expiry)))))),
+          data.count > data.rows.length ? h('p', { class: 'muted' }, `يُعرض أحدث ${data.rows.length} حركة من ${data.count}. ضيّق الفترة لرؤية الأقدم.`) : null)
+        : h('p', { class: 'muted' }, 'لا حركات على هذه المادة بهذه الفلاتر.'));
+  }
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();
+  load();
 }
 
 // فحص سعر: يقرأ الباركود ويعرض السعر ووحدات التجزئة والرصيد والبدائل، بلا إنشاء فاتورة.

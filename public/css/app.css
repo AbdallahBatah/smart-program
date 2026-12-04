@@ -628,3 +628,54 @@ dialog.ask { border: 0; border-radius: 14px; box-shadow: 0 20px 60px rgba(7, 46,
   .side { transition: transform .2s ease, visibility .2s; }
   html, body { overflow-x: hidden; }
 }
+
+/* ---------- الرسوم البيانية ---------- */
+.chart { margin: 12px 0; }
+.chart-title { margin: 0 0 6px; font-size: 14px; }
+.chart-plot { position: relative; direction: ltr; }
+.chart-svg { width: 100%; height: auto; display: block; touch-action: pan-y; }
+.chart-grid { stroke: #e2e8e6; stroke-width: 1; }
+.chart-axis { font-size: 10px; fill: #5b6b68; font-family: inherit; }
+.chart-marker { fill: rgba(15, 118, 110, .09); }
+.chart-tip { position: absolute; top: 6px; transform: translateX(-50%); background: #10231f; color: #fff; padding: 8px 10px; border-radius: 8px; font-size: 12px; pointer-events: none; white-space: nowrap; direction: rtl; z-index: 3; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
+.chart-tip b { display: block; margin-bottom: 3px; }
+.chart-tip i, .chart-key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-inline-end: 5px; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 4px; }
+.chart-key { border: 0; background: none; font: inherit; font-size: 12px; cursor: pointer; padding: 2px 4px; color: inherit; }
+.chart-key.off { opacity: .4; text-decoration: line-through; }
+.barlist-row { display: grid; grid-template-columns: minmax(90px, 1.2fr) 3fr auto; gap: 8px; align-items: center; padding: 3px 0; font-size: 13px; }
+.barlist-track { background: #eef2f1; border-radius: 6px; height: 12px; overflow: hidden; direction: ltr; }
+.barlist-fill { height: 100%; border-radius: 6px; }
+
+/* ---------- ترتيب وفلترة الجداول ---------- */
+table:not(.lines):not([data-plain]) thead th { cursor: pointer; user-select: none; }
+thead th[aria-sort]::after { content: ' ▲'; font-size: 9px; opacity: .7; }
+thead th[aria-sort='descending']::after { content: ' ▼'; }
+.table-tools { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+.table-filter { max-width: 340px; padding: 6px 10px; font-size: 13px; }
+@media print { .table-tools { display: none; } }
+
+/* ---------- البحث السريع، ملخص الصندوق، الأرباح، الحسابات ---------- */
+.qs-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.qs { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 12px; }
+.qs-fields { display: flex; flex-direction: column; gap: 4px; }
+.qs-field { text-align: start; padding: 8px 10px; border: 1px solid #d5dedb; background: #fff; border-radius: 8px; font: inherit; cursor: pointer; }
+.qs-field.active { background: #0f766e; color: #fff; border-color: #0f766e; }
+.cash-sum td.strong, .pl-table tfoot td { font-weight: 700; }
+.cash-sum td.neg, .pl-table tr.neg td { color: #b42318; font-weight: 700; }
+.cash-sum tfoot td { border-top: 2px solid #10231f; font-weight: 700; }
+.pl { max-width: 720px; }
+.pl-table td { padding: 10px 12px; font-size: 15px; }
+.pl-table tfoot td { border-top: 2px solid #10231f; font-size: 17px; color: #0f766e; }
+.mv-head { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px 16px; background: #f4f7f6; border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+.mv-head small { display: block; color: #5b6b68; font-size: 11px; }
+.party-form { display: grid; gap: 8px; }
+.party-form .pf { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px; align-items: center; }
+.party-form .pf-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.radio-row { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.side-btn.net.ok { background: rgba(255,255,255,.08); color: inherit; }
+@media (max-width: 900px) {
+  .qs { grid-template-columns: 1fr; }
+  .qs-fields { flex-direction: row; flex-wrap: wrap; }
+  .party-form .pf, .party-form .pf-2 { grid-template-columns: 1fr; }
+}

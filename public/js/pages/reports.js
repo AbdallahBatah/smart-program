@@ -1,6 +1,8 @@
 // التقارير: قائمة التقارير على الجانب، وفلاتر وجدول ومجاميع، مع طباعة A4 وتصدير CSV.
 import { api, lookups } from '../api.js';
 import { h, money, formatDate, setChildren, toast } from '../ui.js';
+import { chart } from '../chart.js';
+import { chartsView, profitLossView } from '../insights-ui.js';
 
 const DOC_TYPES = [['', 'كل الأنواع'], ['sale', 'مبيعات'], ['purchase', 'مشتريات'], ['stock_in', 'سند إدخال'], ['sale_return', 'مرتجع بيع'], ['purchase_return', 'مرتجع شراء'], ['stock_out', 'سند إخراج'], ['dispose', 'إتلاف']];
 const qty = (v) => (v == null ? '' : (Math.round(Number(v) * 1000) / 1000).toLocaleString('en'));
@@ -8,7 +10,12 @@ const cell = (c, v) => (c.type === 'money' ? money(v || 0) : c.type === 'num' ? 
 const cls = (c) => (c.type === 'money' || c.type === 'num' || c.type === 'date' ? 'num' : c.type === 'ltr' ? 'ltr' : '');
 
 export async function reportsPage(view) {
-  const list = await api.get('/api/reports');
+  // شاشتان خاصتان فوق التقارير الجدولية: الرسوم البيانية، وكشف الأرباح والخسائر بفلاتره.
+  const SPECIAL = {
+    'x-charts': { group: 'الرسوم البيانية', title: 'المبيعات والفواتير والربحية والمشتريات', view: chartsView },
+    'x-pl': { group: 'الرسوم البيانية', title: 'كشف الأرباح والخسائر', view: profitLossView },
+  };
+  const list = [...Object.entries(SPECIAL).map(([key, r]) => ({ key, group: r.group, title: r.title, hint: '', filters: [] })), ...(await api.get('/api/reports'))];
   const today = new Date().toISOString().slice(0, 10);
   const state = { key: list[0].key, from: `${today.slice(0, 7)}-01`, to: today, days: 90, supplier: 0, doctype: '' };
   let last = null;
@@ -24,6 +31,7 @@ export async function reportsPage(view) {
       ...list.filter((r) => r.group === g).map((r) => h('button', { type: 'button', class: `rep-item ${r.key === state.key ? 'active' : ''}`, onclick: () => { state.key = r.key; drawMenu(); drawFilters(); run(); } }, r.title))]));
   }
   function drawFilters() {
+    if (SPECIAL[state.key]) return setChildren(filters);
     const def = list.find((r) => r.key === state.key);
     const has = (f) => def.filters.includes(f);
     const input = (key, type) => h('input', { type, value: state[key], onchange: (e) => { state[key] = e.target.value; } });
@@ -46,13 +54,26 @@ export async function reportsPage(view) {
       h('tbody', {}, ...rows.map((row) => h('tr', {}, ...r.columns.map((c) => h('td', { class: cls(c) }, cell(c, row[c.key])))))),
       Object.keys(r.totals).length ? h('tfoot', {}, h('tr', {}, ...r.columns.map((c, i) => h('td', { class: cls(c) }, c.total ? cell(c, r.totals[c.key]) : i === 0 ? 'المجموع' : '')))) : null);
   }
+  // رسم تلقائي لكل تقرير عموده الأول تاريخ: سلسلة لكل عمود له مجموع.
+  function autoChart(r) {
+    const first = r.columns[0];
+    const cols = r.columns.filter((c) => c.total && (c.type === 'money' || c.type === 'num'));
+    if (!first || first.type !== 'date' || !cols.length || r.rows.length < 2) return null;
+    const rows = [...r.rows].sort((a, b) => String(a[first.key]).localeCompare(String(b[first.key])));
+    const money3 = (n) => n.toLocaleString('en', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+    return chart({ title: r.title, labels: rows.map((x) => formatDate(x[first.key]).slice(0, 5)),
+      series: cols.map((c, i) => ({ name: c.label, type: c.type === 'money' ? 'bar' : 'line', axis: c.type === 'money' ? 'left' : 'right',
+        values: rows.map((x) => (c.type === 'money' ? (x[c.key] || 0) / 1000 : Number(x[c.key]) || 0)), format: c.type === 'money' ? money3 : (n) => n.toLocaleString('en') })) });
+  }
   async function run() {
+    if (SPECIAL[state.key]) { last = null; return SPECIAL[state.key].view(out); }
     setChildren(out, h('p', { class: 'muted' }, 'جارٍ تجهيز التقرير…'));
     try {
       const q = new URLSearchParams({ from: state.from, to: state.to, days: state.days, supplier: state.supplier, doctype: state.doctype });
       last = await api.get(`/api/reports/${state.key}?${q}`);
       setChildren(out,
         h('p', { class: 'muted' }, last.hint, ' ', h('b', { class: 'num' }, `${last.rows.length.toLocaleString('en')} سطر`), last.rows.length > 500 ? ' (يُعرض أول 500، والطباعة والتصدير يشملان الكل)' : ''),
+        autoChart(last),
         last.rows.length ? h('div', { class: 'table-wrap' }, table(last)) : h('div', { class: 'card' }, 'لا بيانات لهذا التقرير بهذه الفلاتر.'));
     } catch (err) {
       setChildren(out, h('p', { class: 'ai-error' }, err.message));

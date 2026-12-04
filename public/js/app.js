@@ -15,7 +15,8 @@ import { insurancePage } from './pages/insurance.js';
 import { accountingPage } from './pages/accounting.js';
 import { icon, autoIcons, NAV_ICONS } from './icons.js';
 import { session, can, loadSession, loginScreen, setupScreen } from './auth-ui.js';
-import { initOffline, offlineState, queueList, retryEntry, discardEntry, syncNow } from './offline.js';
+import { enableTableTools } from './table-tools.js';
+import { initOffline, offlineState, queueList, retryEntry, discardEntry, syncNow, localCopy } from './offline.js';
 import { printDocument } from './print.js';
 import { money, formatDate, confirmDialog } from './ui.js';
 
@@ -140,18 +141,25 @@ function drawNet() {
   const pill = document.getElementById('net-pill-top');
   const waiting = offlineState.pending + offlineState.failed;
   const label = !offlineState.online ? `بلا اتصال${waiting ? ` · ${waiting} بانتظار الترحيل` : ''}` : offlineState.failed ? `${offlineState.failed} فاتورة تعذّر ترحيلها` : offlineState.pending ? `${offlineState.pending} بانتظار الترحيل` : '';
-  btn.hidden = !label;
+  // الزر ظاهر دائماً: منه النسخة المحلية وقائمة الانتظار. عند الاتصال بلا منتظر يظهر «متصل».
+  btn.hidden = false;
   pill.hidden = !label;
-  btn.className = `side-btn net ${!offlineState.online ? 'off' : offlineState.failed ? 'bad' : 'wait'}`;
+  btn.className = `side-btn net ${!label ? 'ok' : !offlineState.online ? 'off' : offlineState.failed ? 'bad' : 'wait'}`;
   pill.className = `net-pill ${!offlineState.online ? 'off' : offlineState.failed ? 'bad' : 'wait'}`;
-  btn.textContent = label;
+  btn.textContent = label || 'متصل · النسخة المحلية';
   pill.textContent = !offlineState.online ? 'بلا اتصال' : label;
 }
 async function openQueue() {
   const box = h('div', { class: 'ai-body' });
-  const dialog = h('dialog', { class: 'ask ai-dialog', style: 'width:min(720px,96vw)' }, h('h3', {}, 'فواتير بيعت بلا اتصال'), box,
+  const dialog = h('dialog', { class: 'ask ai-dialog', style: 'width:min(720px,96vw)' }, h('h3', {}, 'العمل بلا اتصال والنسخة المحلية'), box,
     h('div', { class: 'actions' },
       h('button', { class: 'btn primary', type: 'button', onclick: async () => { const r = await syncNow(); toast(r.sent ? `رُحّلت ${r.sent} فاتورة.` : 'لا شيء رُحّل. تحقق من الاتصال.', r.sent ? 'success' : 'info'); draw(); } }, 'ترحيل الآن'),
+      h('button', { class: 'btn', type: 'button', title: 'ملف فيه سجل الفواتير المحفوظة من هذا الجهاز والمنتظرة ونسخة المواد', onclick: async () => {
+        const copy = await localCopy();
+        const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(copy, null, 1)], { type: 'application/json' })), download: `نسخة-محلية-${new Date().toISOString().slice(0, 10)}.json` });
+        document.body.append(a); a.click(); a.remove();
+        toast(`نُزّلت النسخة المحلية: ${copy.sales_journal.length} فاتورة في السجل و${copy.pending_queue.length} منتظرة.`);
+      } }, 'تنزيل نسخة محلية'),
       h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'إغلاق')));
   const draw = async () => {
     const queue = await queueList();
@@ -211,6 +219,7 @@ async function boot() {
   tickClock();
   setInterval(tickClock, 60_000);
   if (!window.__DEMO__) { initOffline(); drawNet(); }
+  enableTableTools();
   window.addEventListener('hashchange', render);
   document.getElementById('help-btn').addEventListener('click', () => openHelp(currentRoute));
   document.getElementById('alerts-btn').addEventListener('click', openAlerts);

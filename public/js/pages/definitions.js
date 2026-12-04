@@ -2,6 +2,7 @@ import { api, lookups, refreshLookups } from '../api.js';
 import { usersCard, can, session } from '../auth-ui.js';
 import { jofotaraCard } from '../jofotara-ui.js';
 import { supplierMergeCard } from '../stock-tools.js';
+import { openParties } from '../insights-ui.js';
 import { h, toast, confirmDialog, promptDialog, setChildren } from '../ui.js';
 
 const METHODS = [
@@ -181,7 +182,7 @@ export async function definitionsPage(view, { onLookupsChanged }) {
           try {
             await send(f, `?apply=1${hasData ? '&replace=1' : ''}`);
             await changed();
-            toast(`تم نقل ${s.items.toLocaleString('en')} مادة و${docs.toLocaleString('en')} مستنداً من Smart Pharmacy.`);
+            toast(`تم نقل ${s.items.toLocaleString('en')} مادة و${docs.toLocaleString('en')} مستنداً من Smart Pharmacy${hasData ? ' بدل البيانات السابقة، بلا تكرار' : ''}.`);
           } catch (err) {
             setChildren(out, h('p', { class: 'ai-error' }, err.message));
           }
@@ -191,7 +192,8 @@ export async function definitionsPage(view, { onLookupsChanged }) {
             h('li', {}, `المواد: ${s.items.toLocaleString('en')}، منها لها رصيد ${s.stock_items.toLocaleString('en')} في ${s.lots.toLocaleString('en')} تشغيلة بقيمة ${jod(s.stock_value_fils)} دينار.`),
             h('li', {}, `الموردون: ${s.suppliers}، الأسماء العلمية: ${s.scientific_names}، باركودات إضافية: ${s.barcodes.toLocaleString('en')}.`),
             h('li', {}, `أرشيف المستندات: ${docs.toLocaleString('en')} مستنداً للعرض، والترقيم الجديد يكمل من حيث توقف البرنامج القديم.`)),
-          hasData ? h('label', { class: 'check' }, replace, ` استبدال البيانات الحالية (${current.items} مادة و${current.documents} مستنداً ستُحذف)`) : null,
+          hasData ? h('label', { class: 'check' }, replace, ` تحديث: استبدال البيانات الحالية بهذه النسخة (${current.items} مادة و${current.documents} مستنداً تُستبدل ولا تتكرر)`) : null,
+          hasData ? h('p', { class: 'muted' }, 'يُستبدل: المواد والأرصدة والموردون وكل الفواتير والسندات وتعريف الحسابات. يبقى: المستخدمون، الإعدادات والشعار، مفاتيح الفوترة، سندات القبض والصرف وإغلاقات الورديات، المرضى والتأمين. تنبيه: أي فاتورة أُدخلت في هذا البرنامج وليست في Smart تُحذف.') : null,
           h('div', { style: 'margin-top:10px' }, go));
       } catch (err) {
         setChildren(out, h('p', { class: 'ai-error' }, err.message));
@@ -209,6 +211,9 @@ export async function definitionsPage(view, { onLookupsChanged }) {
       can('definitions') ? general() : null,
       can('users') ? usersCard() : null,
       can('definitions') ? jofotaraCard() : null,
+      window.__DEMO__ ? null : h('section', { class: 'card', style: 'grid-column: 1 / -1' }, h('h3', {}, 'تعريف الحسابات'),
+        h('p', { class: 'muted' }, 'العملاء والحسابات كما في Smart: الاسم العربي والأجنبي، النوع، الرمز، رقم البطاقة، الرصيد الافتتاحي، القائمة السوداء، الزبون المميز، وكلمة سر الحساب.'),
+        h('button', { class: 'btn primary', type: 'button', onclick: openParties }, 'فتح تعريف الحسابات')),
       can('definitions') ? importCard() : null,
       can('definitions') ? supplierMergeCard(changed) : null,
       can('definitions') && !window.__DEMO__ ? h('section', { class: 'card', style: 'grid-column: 1 / -1' }, h('h3', {}, 'النسخ الاحتياطي'),

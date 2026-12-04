@@ -1,0 +1,160 @@
+// الأرباح والخسائر، ملخص الصندوق، البحث السريع، كشف الحركة، تعريف الحسابات، ورؤية الورديات.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { openDb } from '../server/db.js';
+import { createApp } from '../server/index.js';
+import { translateSql } from '../server/postgres/sql.js';
+
+async function start() {
+  const db = openDb(':memory:');
+  const { server } = createApp(db, { env: {} });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (method, path, body, cookie) => {
+    const res = await fetch(base + path, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return { status: res.status, body: await res.json().catch(() => null), headers: res.headers };
+  };
+  await call('POST', '/api/suppliers', { name: 'مستودع' });
+  // ضريبة 16% (tax_id 2)، كلفة 2.000، بيع 3.480 شامل = 3.000 قبل الضريبة
+  const item = (await call('POST', '/api/items', { name: 'PANADOL', supplier_id: 1, tax_id: 2, cost_fils: 2000, sale_fils: 3480, strips_per_box: 1, pills_per_strip: 1, barcodes: ['6251'] })).body;
+  await call('POST', '/api/purchases', { type: 'purchase', supplier_id: 1, ref_no: 'P1', pay_mode: 'credit', lines: [{ item_id: item.id, qty: '20', cost_fils: 2000, sale_fils: 3480, expiry: '2099-01-01' }] });
+  const lot = db.prepare('SELECT id FROM lots WHERE item_id = ?').get(item.id);
+  const sell = (extra = {}, cookie) => call('POST', '/api/sales', { lines: [{ item_id: item.id, lot_id: lot.id, qty: '1' }], ...extra }, cookie);
+  return { db, call, item, lot, sell, close: () => new Promise((r) => server.close(r)) };
+}
+
+test('كشف الأرباح والخسائر: مبيعات قبل الضريبة ناقص الكلفة والمرتجع والمصاريف', async () => {
+  const { call, db, sell, close } = await start();
+  try {
+    const rate = db.prepare('SELECT rate_pct FROM tax_rates WHERE id = 2').get().rate_pct;
+    const s1 = (await sell()).body;
+    await sell();
+    const pl = (await call('GET', '/api/reports-x/profit-loss')).body;
+    const net = Math.round(3480 - (3480 * rate) / (100 + rate));
+    assert.equal(pl.sales_fils, net * 2);
+    assert.equal(pl.cost_fils, 4000);
+    assert.equal(pl.profit_fils, net * 2 - 4000);
+    assert.equal(pl.profit_pct, Math.round(((net * 2 - 4000) * 100000) / (net * 2)) / 1000);
+    const line = db.prepare('SELECT id FROM document_lines WHERE document_id = ?').get(s1.id);
+    await call('POST', '/api/sale-returns', { source_id: s1.id, lines: [{ source_line_id: line.id, qty: '1' }] });
+    const cat = (await call('POST', '/api/cash/categories', { name: 'كهرباء' })).body;
+    await call('POST', '/api/cash/vouchers', { type: 'payment', kind: 'expense', category_id: cat.id, amount_fils: 500, method: 'cash' });
+    const after = (await call('GET', '/api/reports-x/profit-loss')).body;
+    assert.equal(after.returns_fils, net);
+    assert.equal(after.returns_cost_fils, 2000);
+    assert.equal(after.expenses_fils, 500);
+    assert.equal(after.profit_fils, (net * 2 - 4000) - (net - 2000) - 500);
+    // فلتر طريقة الدفع
+    assert.equal((await call('GET', '/api/reports-x/profit-loss?method=card')).body.sales_fils, 0);
+    const series = (await call('GET', '/api/reports-x/series')).body;
+    assert.equal(series.points.length, 1);
+    assert.equal(series.points[0].invoices, 2);
+    assert.equal(series.points[0].purchases_fils > 0, true);
+  } finally { await close(); }
+});
+
+test('ملخص حركات الصندوق: أعمدة طرق الدفع ورصيد الصندوق', async () => {
+  const { call, sell, close } = await start();
+  try {
+    await sell();
+    await sell({ payments: [{ method: 'card', amount_fils: 3480 }] });
+    await sell({ payments: [{ method: 'credit', amount_fils: 3480 }], party_name: 'أحمد' });
+    const s = (await call('GET', '/api/cash-summary?shift=1')).body;
+    const row = (k) => s.rows.find((r) => r.key === k).values;
+    assert.equal(row('sales').cash, 3480);
+    assert.equal(row('sales').card, 3480);
+    assert.equal(row('sales').credit, 3480);
+    const bought = row('purchases').credit;
+    assert.ok(bought >= 40000);
+    assert.equal(s.balance.cash, s.opening_fils + 3480);
+    assert.equal(s.balance.credit, 3480 - bought);
+  } finally { await close(); }
+});
+
+test('البحث السريع وكشف حركة المادة', async () => {
+  const { call, item, sell, close } = await start();
+  try {
+    const s1 = (await sell({ payments: [{ method: 'credit', amount_fils: 3480 }], party_name: 'سعاد' })).body;
+    assert.equal((await call('GET', '/api/quick-search?kind=item&field=code&q=6251')).body.rows[0].id, item.id);
+    assert.equal((await call('GET', '/api/quick-search?kind=item&field=supplier&q=' + encodeURIComponent('مستودع'))).body.rows.length, 1);
+    assert.equal((await call('GET', '/api/quick-search?kind=invoice&field=party&q=' + encodeURIComponent('سعاد'))).body.rows[0].id, s1.id);
+    assert.equal((await call('GET', '/api/quick-search?kind=invoice&field=total&q=3.48')).body.rows.length, 1);
+    assert.equal((await call('GET', `/api/quick-search?kind=invoice&field=date&q=${s1.doc_date}`)).body.rows.length, 1);
+    const mv = (await call('GET', `/api/items/${item.id}/movements`)).body;
+    assert.equal(mv.rows.length, 2);
+    assert.equal(mv.rows[0].type, 'sale');
+    assert.equal(mv.rows[0].balance_text, mv.stock_text);
+    assert.equal(mv.rows[1].balance_text, '20');
+    assert.equal((await call('GET', `/api/items/${item.id}/movements?party=${encodeURIComponent('سعاد')}`)).body.rows.length, 1);
+    assert.equal((await call('GET', `/api/items/${item.id}/movements?from=2099-01-01`)).body.rows.length, 0);
+  } finally { await close(); }
+});
+
+test('تعريف الحسابات: القائمة السوداء وكلمة سر الحساب عند البيع بالذمم', async () => {
+  const { call, sell, close } = await start();
+  try {
+    const p = (await call('POST', '/api/parties', { name: 'خالد', name_en: 'KHALED', kind: 'customer', opening_debit_fils: 5000, password: '1234', is_vip: true })).body;
+    assert.equal(p.has_password, true);
+    assert.ok(!('pass_hash' in p));
+    assert.equal((await call('POST', '/api/parties', { name: 'خالد', kind: 'customer' })).status, 400);
+    const credit = { payments: [{ method: 'credit', amount_fils: 3480 }], party_name: 'خالد' };
+    const no = await sell(credit);
+    assert.equal(no.status, 400);
+    assert.equal(no.body.field, 'account_password');
+    assert.equal((await sell({ ...credit, account_password: '1234' })).status, 200);
+    await call('PUT', `/api/parties/${p.id}`, { ...p, is_blacklisted: true });
+    assert.equal((await sell({ ...credit, account_password: '1234' })).status, 400);
+    const rec = (await call('GET', '/api/accounts/receivables')).body;
+    assert.ok(JSON.stringify(rec).includes('خالد'));
+    assert.equal((await call('DELETE', `/api/parties/${p.id}`)).status, 400); // له مستند
+  } finally { await close(); }
+});
+
+test('من لا يملك «كل الورديات» يرى مبيعات ورديته فقط', async () => {
+  const { call, sell, close } = await start();
+  try {
+    const old = (await sell()).body;
+    const cookieOf = (r) => r.headers.get('set-cookie').split(';')[0];
+    const admin = cookieOf(await call('POST', '/api/setup', { username: 'admin', name: 'مدير', password: 'secret12' }));
+    await call('POST', '/api/users', { username: 'ph1', name: 'صيدلاني', password: 'secret12', role: 'pharmacist' }, admin);
+    const ph = cookieOf(await call('POST', '/api/login', { username: 'ph1', password: 'secret12' }));
+    // إغلاق الوردية الأولى
+    await new Promise((r) => setTimeout(r, 1100));
+    assert.equal((await call('POST', '/api/cash/close', { counted_fils: 200000 }, admin)).status, 200);
+    await new Promise((r) => setTimeout(r, 1100));
+    const mine = (await sell({}, ph)).body;
+    const list = (await call('GET', '/api/documents?type=sale', null, ph)).body;
+    assert.deepEqual(list.rows.map((r) => r.id), [mine.id]);
+    assert.equal((await call('GET', '/api/documents?type=sale', null, admin)).body.rows.length, 2);
+    // للمرتجع: يصل لفاتورة قديمة برقمها الكامل فقط
+    assert.equal((await call('GET', `/api/documents?type=sale&q=${old.number}`, null, ph)).body.rows.length, 1);
+    assert.equal((await call('GET', '/api/sales/today', null, ph)).body.count, 1);
+    assert.equal((await call('GET', '/api/sales/today', null, admin)).body.count, 2);
+    assert.equal((await call('GET', '/api/cash/drawer', null, ph)).body.closes.length, 0);
+    assert.equal((await call('GET', '/api/cash-summary?from=2000-01-01&to=2099-01-01', null, ph)).body.mode, 'shift');
+    assert.equal((await call('GET', '/api/reports-x/profit-loss', null, ph)).status, 403);
+    assert.equal((await call('GET', '/api/quick-search?kind=invoice&field=number&q=SAL', null, ph)).body.rows.length, 1);
+  } finally { await close(); }
+});
+
+test('استعلامات الشاشات الجديدة تُترجم إلى PostgreSQL بلا أخطاء', async () => {
+  const db = openDb(':memory:');
+  const seen = [];
+  const real = db.prepare.bind(db);
+  db.prepare = (sql) => { seen.push(sql); return real(sql); };
+  const { server } = createApp(db, { env: {} });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    for (const p of ['/api/reports-x/profit-loss?user=a&party=b&method=cash', '/api/reports-x/series?group=month', '/api/cash-summary?shift=1', '/api/cash-summary?from=2026-01-01&to=2026-12-31',
+      '/api/quick-search?kind=item&field=code&q=1', '/api/quick-search?kind=invoice&field=party&q=a', '/api/parties?q=a', '/api/dashboard?from=2026-01-01&to=2026-12-31&top=500', '/api/documents?user=a&party=b&pay=cash']) {
+      assert.equal((await fetch(base + p)).status, 200, p);
+    }
+    for (const sql of seen) {
+      let text = sql;
+      try { text = translateSql(sql, []).text; } catch (e) { if (!/Missing SQL parameter/.test(e.message)) throw e; }
+      assert.ok(!/\bAS [a-z]+[A-Z]\w*/.test(sql.replace(/'[^']*'/g, '')), `alias بأحرف كبيرة لا يعمل على PostgreSQL: ${sql.slice(0, 80)}`);
+      assert.ok(!/strftime|group_concat|ifnull\(/i.test(text), sql.slice(0, 80));
+    }
+  } finally { await new Promise((r) => server.close(r)); }
+});

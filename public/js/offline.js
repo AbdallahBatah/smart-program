@@ -223,6 +223,25 @@ export async function syncNow() {
 }
 
 export const queueList = async () => (await kvGet('queue')) || [];
+
+// ---------- نسخة محلية على هذا الجهاز ----------
+// كل فاتورة بيع تُحفظ من هذا الجهاز (متصلاً أو لا) تُسجَّل في متصفحه أيضاً، ويمكن تنزيل السجل ملفاً.
+const JOURNAL_MAX = 5000;
+export async function recordLocalSale(doc) {
+  if (!enabled() || !doc) return;
+  try {
+    const journal = (await kvGet('journal')) || [];
+    journal.push({ at: new Date().toISOString(), synced: !doc.offline, number: doc.number, doc_date: doc.doc_date, total_fils: doc.total_fils, pay_mode: doc.pay_mode,
+      party_name: doc.party_name || null, user_name: doc.user_name || null,
+      lines: (doc.lines || []).map((l) => ({ item: l.item_name || l.name, qty: l.qty_text, total_fils: l.total_fils })) });
+    await kvSet('journal', journal.slice(-JOURNAL_MAX));
+  } catch { /* النسخة المحلية إضافية ولا توقف البيع */ }
+}
+export async function localCopy() {
+  const [journal, queue, catalog] = await Promise.all([kvGet('journal'), kvGet('queue'), kvGet('catalog')]);
+  return { exported_at: new Date().toISOString(), note: 'نسخة محلية من هذا الجهاز: سجل فواتير البيع المحفوظة منه، والفواتير المنتظرة، ونسخة المواد. ليست نسخة احتياطية كاملة لقاعدة البيانات.',
+    sales_journal: journal || [], pending_queue: queue || [], catalog: catalog || null };
+}
 export async function retryEntry(offlineId) {
   const queue = (await kvGet('queue')) || [];
   const e = queue.find((q) => q.offline_id === offlineId);

@@ -2,6 +2,7 @@
 import { audit, tx, getSetting, setSetting } from '../db.js';
 import { bad, notFound, intParam, readJson } from '../http.js';
 import { nextNumber } from './documents.js';
+import { seesAllShifts } from '../shift.js';
 
 const KINDS = {
   receipt: { customer: 'تحصيل من ذمة عميل', other: 'قبض آخر' },
@@ -117,7 +118,7 @@ export function registerCash(router, db) {
     };
   }
 
-  router.get('/api/cash/drawer', () => ({ ...drawer(), closes: all('SELECT * FROM shift_closes ORDER BY id DESC LIMIT 15') }));
+  router.get('/api/cash/drawer', () => ({ ...drawer(), closes: seesAllShifts() ? all('SELECT * FROM shift_closes ORDER BY id DESC LIMIT 15') : [] }));
 
   // إغلاق الوردية: يسجل المعدود والفرق، ويبدأ الوردية التالية بما يبقى في الدرج.
   router.post('/api/cash/close', async ({ req }) => {

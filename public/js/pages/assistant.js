@@ -3,14 +3,43 @@ import { api } from '../api.js';
 import { h, money, formatDate, setChildren } from '../ui.js';
 import { AI_NOTE } from '../ai-tools.js';
 import { openItemCard } from './item-card.js';
+import { openMovements } from './item-tools.js';
+import { chart } from '../chart.js';
 
 const boxes = (n) => (Math.round(n * 100) / 100).toLocaleString('en');
 
 export async function assistantPage(view) {
   const board = h('div', { class: 'dash' }, h('p', { class: 'muted' }, 'جارٍ تحميل المؤشرات…'));
   const aiState = h('span', { class: 'tag off' }, '');
+  // فترة اختيارية للمؤشرات والرسم والأكثر مبيعاً.
+  const range = { from: '', to: '' };
+  const fromIn = h('input', { type: 'date', 'aria-label': 'من تاريخ', onchange: (e) => { range.from = e.target.value; } });
+  const toIn = h('input', { type: 'date', 'aria-label': 'إلى تاريخ', onchange: (e) => { range.to = e.target.value; } });
   view.append(h('div', { class: 'page-head' }, h('h1', {}, 'المساعد الذكي'), aiState, h('div', { class: 'spacer' }),
-    h('button', { class: 'btn small', onclick: load }, 'تحديث')), board);
+    h('label', { class: 'rep-field' }, h('span', {}, 'من'), fromIn), h('label', { class: 'rep-field' }, h('span', {}, 'إلى'), toIn),
+    h('button', { class: 'btn small primary', onclick: () => load() }, 'عرض الفترة'),
+    h('button', { class: 'btn small', onclick: () => { range.from = ''; range.to = ''; fromIn.value = ''; toIn.value = ''; load(); } }, 'الافتراضي')), board);
+
+  // كل المنتجات مرتبة بالأكثر مبيعاً في الفترة، مع كشف حركة كل مادة.
+  async function openAllTop() {
+    const out = h('div', { style: 'max-height:62vh;overflow:auto' }, h('p', { class: 'muted' }, 'جارٍ التحميل…'));
+    const dialog = h('dialog', { class: 'ask', style: 'width:min(900px,97vw)' }, h('h3', {}, 'كل المنتجات حسب المبيعات'), out,
+      h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'إغلاق')));
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+    try {
+      const q = new URLSearchParams({ top: 2000, ...(range.from && range.to ? range : {}) });
+      const d = await api.get(`/api/dashboard?${q}`);
+      setChildren(out, h('p', { class: 'muted' }, `${d.top_items.length.toLocaleString('en')} مادة بيعت. اضغط عنوان أي عمود للترتيب، واكتب في خانة الفلترة للبحث.`),
+        h('table', { class: 'mini' },
+          h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'المادة'), h('th', { class: 'end' }, 'الكمية (علبة)'), h('th', { class: 'end' }, 'قيمة المبيعات'), h('th', {}, ''))),
+          h('tbody', {}, ...d.top_items.map((r, i) => h('tr', {}, h('td', { class: 'num' }, i + 1), h('td', {}, itemLink(r)), h('td', { class: 'end num' }, boxes(r.boxes)), h('td', { class: 'end num' }, money(r.total_fils)),
+            h('td', {}, h('button', { class: 'btn small', type: 'button', onclick: () => openMovements(r) }, 'الحركة')))))));
+    } catch (err) {
+      setChildren(out, h('p', { class: 'ai-error' }, err.message));
+    }
+  }
 
   const kpi = (label, value, sub, cls = '') => h('div', { class: `kpi ${cls}` }, h('small', {}, label), h('b', { class: 'num' }, value), sub ? h('span', {}, sub) : null);
   const itemLink = (row) => h('button', { class: 'link ltr', type: 'button', title: 'فتح بطاقة المادة', onclick: () => openItemCard(row.item_id || row.id, {}) }, row.name);
@@ -71,34 +100,36 @@ export async function assistantPage(view) {
   async function load() {
     let d;
     try {
-      d = await api.get('/api/dashboard');
+      d = await api.get(range.from && range.to ? `/api/dashboard?from=${range.from}&to=${range.to}` : '/api/dashboard');
     } catch (err) {
       return setChildren(board, h('p', { class: 'ai-error' }, err.message));
     }
     aiState.className = `tag ${d.ai_enabled ? 'ok' : 'warn'}`;
     aiState.textContent = d.ai_enabled ? 'الذكاء الاصطناعي مفعّل' : 'الذكاء الاصطناعي غير مفعّل';
-    const max = Math.max(1, ...d.days.map((x) => x.total_fils));
     const table = (rows, cols, empty) => (rows.length
       ? h('table', { class: 'mini' }, h('tbody', {}, ...rows.map((r) => h('tr', {}, ...cols.map((c) => h('td', { class: c.cls || '' }, c.cell(r)))))))
       : h('p', { class: 'muted' }, empty));
     const daysTag = (n) => h('span', { class: `tag ${n <= 30 ? 'bad' : n <= 60 ? 'warn' : 'info'}` }, `${n} يوم`);
     setChildren(board,
       h('div', { class: 'kpis' },
+        d.period ? kpi('مبيعات الفترة', money(d.period.total_fils), `${d.period.invoices} فاتورة`, 'info') : null,
+        d.period ? kpi('ربح الفترة', money(d.period.profit_fils), d.period.net_fils ? `${((d.period.profit_fils * 100) / d.period.net_fils).toFixed(1)}% من المبيعات قبل الضريبة` : '', 'info') : null,
         kpi('مبيعات اليوم', money(d.today.total_fils), `${d.today.invoices} فاتورة`),
         kpi('ربح اليوم', money(d.today.profit_fils), 'بعد الضريبة والكلفة'),
         kpi('مبيعات الشهر', money(d.month.total_fils), `${d.month.invoices} فاتورة`),
-        kpi('ربح الشهر', money(d.month.profit_fils), d.month.total_fils ? `${Math.round((d.month.profit_fils / Math.max(1, d.month.total_fils - d.month.tax_fils)) * 100)}% من الصافي` : ''),
+        kpi('ربح الشهر', money(d.month.profit_fils), d.month.net_fils ? `${((d.month.profit_fils * 100) / d.month.net_fils).toFixed(1)}% من المبيعات قبل الضريبة` : ''),
         kpi('قيمة المخزون بالكلفة', money(d.stock.cost_fils), `${d.stock.items} مادة`),
         kpi('قريب الانتهاء (90 يوماً)', money(d.near_expiry_total.cost_fils), `${d.near_expiry_total.lots} تشغيلة`, d.near_expiry_total.lots ? 'warn' : ''),
         kpi('منتهٍ وله رصيد', money(d.expired_total.cost_fils), `${d.expired_total.lots} تشغيلة`, d.expired_total.lots ? 'bad' : '')),
       h('div', { class: 'dash-grid' },
-        h('section', { class: 'card' }, h('h3', {}, 'المبيعات في آخر 14 يوماً'),
-          d.days.length
-            ? h('div', { class: 'bars', role: 'img', 'aria-label': 'مبيعات آخر 14 يوماً' }, ...d.days.map((x) => h('div', { class: 'bar', title: `${formatDate(x.date)}: ${money(x.total_fils)} (${x.invoices} فاتورة)` },
-                h('i', { style: `height:${Math.max(3, Math.round((x.total_fils / max) * 100))}%` }), h('span', { class: 'num' }, x.date.slice(8)))))
-            : h('p', { class: 'muted' }, 'لا مبيعات في هذه الفترة بعد.')),
-        h('section', { class: 'card' }, h('h3', {}, 'الأكثر مبيعاً في 30 يوماً'),
-          table(d.top_items, [{ cell: itemLink }, { cls: 'num', cell: (r) => boxes(r.boxes) }, { cls: 'num', cell: (r) => money(r.total_fils) }], 'لا مبيعات بعد.')),
+        h('section', { class: 'card' }, h('h3', {}, d.period ? `المبيعات من ${formatDate(d.from)} إلى ${formatDate(d.to)}` : 'المبيعات في آخر 14 يوماً'),
+          chart({ labels: d.days.map((x) => `${x.date.slice(8)}/${x.date.slice(5, 7)}`), series: [
+            { name: 'المبيعات (دينار)', type: 'bar', values: d.days.map((x) => x.total_fils / 1000), format: (n) => n.toLocaleString('en', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) },
+            { name: 'عدد الفواتير', type: 'line', axis: 'right', values: d.days.map((x) => x.invoices), format: (n) => n.toLocaleString('en') }] })),
+        h('section', { class: 'card' }, h('h3', {}, d.period ? 'الأكثر مبيعاً في الفترة' : 'الأكثر مبيعاً في 30 يوماً'),
+          table(d.top_items, [{ cell: itemLink }, { cls: 'num', cell: (r) => boxes(r.boxes) }, { cls: 'num', cell: (r) => money(r.total_fils) },
+            { cell: (r) => h('button', { class: 'btn small', type: 'button', title: 'كشف حركة المادة', onclick: () => openMovements(r) }, 'الحركة') }], 'لا مبيعات بعد.'),
+          h('button', { class: 'btn small', type: 'button', style: 'margin-top:8px', onclick: openAllTop }, 'عرض كل المنتجات مرتبة بالمبيعات')),
         h('section', { class: 'card' }, h('h3', {}, 'بِعها أولاً: قريبة الانتهاء'),
           h('p', { class: 'muted' }, 'مرتبة بالأقرب انتهاءً. اعرضها على الزبون أولاً أو أعدها إلى المورد.'),
           table(d.near_expiry, [{ cell: itemLink }, { cls: 'num', cell: (r) => formatDate(r.expiry) }, { cell: (r) => daysTag(r.days_left) }, { cls: 'num', cell: (r) => boxes(r.boxes) }, { cls: 'num', cell: (r) => money(r.cost_value_fils) }], 'لا مواد تنتهي خلال 90 يوماً.')),
