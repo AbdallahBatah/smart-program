@@ -36,10 +36,29 @@ export function formatDate(iso) {
   return `${d}/${m}/${y}`;
 }
 
-export function toast(message, kind = 'info') {
-  const el = h('div', { class: `toast ${kind === 'error' ? 'error' : ''}` }, message);
+// سجل إشعارات الجلسة: كل رسالة تظهر للمستخدم تُحفظ هنا ليراجعها من زر التنبيهات.
+export const notifications = [];
+const listeners = new Set();
+export function onNotification(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+const TOAST_ICON = { success: '✓', error: '✕', warning: '!', info: 'i' };
+const TOAST_MS = { success: 3500, info: 4000, warning: 6500, error: 7500 };
+
+// إشعار للمستخدم. الأنواع: success (أخضر بعلامة صح)، error، warning، info.
+export function toast(message, kind = 'success') {
+  if (!TOAST_ICON[kind]) kind = 'info';
+  const el = h('div', { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' },
+    h('span', { class: 'toast-icon', 'aria-hidden': 'true' }, TOAST_ICON[kind]),
+    h('span', { class: 'toast-text' }, message),
+    h('button', { class: 'toast-close', type: 'button', 'aria-label': 'إغلاق الإشعار', onclick: () => el.remove() }, '×'));
   document.getElementById('toasts').append(el);
-  setTimeout(() => el.remove(), kind === 'error' ? 6000 : 3000);
+  setTimeout(() => el.remove(), TOAST_MS[kind]);
+  notifications.unshift({ message, kind, at: new Date() });
+  if (notifications.length > 50) notifications.pop();
+  for (const fn of listeners) fn();
 }
 
 // حوار تأكيد. يعيد true عند الموافقة.

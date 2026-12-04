@@ -5,11 +5,16 @@ import { definitionsPage } from './pages/definitions.js';
 import { purchasesPage } from './pages/purchases.js';
 import { salesPage } from './pages/sales.js';
 import { invoicesPage } from './pages/documents.js';
+import { openHelp } from './help.js';
+import { api } from './api.js';
+import { notifications, onNotification } from './ui.js';
 
 const routes = { sales: salesPage, purchases: purchasesPage, invoices: invoicesPage, items: itemsPage, definitions: definitionsPage };
 const HOME = 'sales';
 const view = document.getElementById('view');
 let cleanup = null;
+let currentRoute = HOME;
+let systemAlerts = [];
 
 function showPharmacyName() {
   const name = lookups.settings.pharmacy_name || 'الصيدلية';
@@ -21,6 +26,8 @@ async function render() {
   let route = (location.hash.replace(/^#\/?/, '') || HOME).split('/')[0];
   if (!routes[route]) route = HOME;
   const page = routes[route];
+  currentRoute = route;
+  refreshAlerts();
   document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === route));
   if (cleanup) cleanup();
   view.replaceChildren();
@@ -32,6 +39,50 @@ function tickClock() {
   document.getElementById('clock').textContent = now.toLocaleDateString('ar-JO', {
     weekday: 'long', day: 'numeric', month: 'numeric', year: 'numeric', numberingSystem: 'latn',
   });
+}
+
+// تنبيهات النظام (منتهي، حد الطلب، استحقاقات) تظهر كعدد على زر التنبيهات.
+async function refreshAlerts() {
+  try {
+    systemAlerts = (await api.get('/api/alerts')).alerts;
+  } catch {
+    systemAlerts = [];
+  }
+  const badge = document.getElementById('alerts-badge');
+  badge.hidden = !systemAlerts.length;
+  badge.textContent = systemAlerts.length;
+  badge.classList.toggle('bad', systemAlerts.some((a) => a.level === 'error'));
+}
+
+const KIND_LABEL = { success: 'تم', error: 'خطأ', warning: 'تنبيه', info: 'معلومة' };
+const KIND_TAG = { success: 'ok', error: 'bad', warning: 'warn', info: 'info' };
+
+function openAlerts() {
+  const root = document.getElementById('drawer-root');
+  if (root.querySelector('.alerts-drawer')) return root.replaceChildren();
+  const close = () => { document.removeEventListener('keydown', onKey, true); stop(); root.replaceChildren(); };
+  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const body = h('div', { class: 'drawer-body' });
+  const time = (d) => d.toLocaleTimeString('ar-JO', { hour: '2-digit', minute: '2-digit', numberingSystem: 'latn' });
+  const draw = () => setChildren(body,
+    h('section', { class: 'card' }, h('h3', {}, 'تنبيهات النظام'),
+      systemAlerts.length
+        ? h('ul', { class: 'alert-list' }, ...systemAlerts.map((a) => h('li', {},
+            h('span', { class: `tag ${KIND_TAG[a.level]}` }, KIND_LABEL[a.level]), h('span', { class: 'grow' }, a.text),
+            h('a', { class: 'btn small', href: `#${a.route}`, onclick: close }, 'فتح'))))
+        : h('p', { class: 'muted', style: 'margin:0' }, 'لا تنبيهات: لا مواد منتهية ولا مواد عند حد الطلب ولا فواتير مستحقة.')),
+    h('section', { class: 'card' }, h('h3', {}, 'إشعارات هذه الجلسة'),
+      notifications.length
+        ? h('ul', { class: 'alert-list' }, ...notifications.map((n) => h('li', {},
+            h('span', { class: `tag ${KIND_TAG[n.kind]}` }, KIND_LABEL[n.kind]), h('span', { class: 'grow' }, n.message), h('span', { class: 'muted num' }, time(n.at)))))
+        : h('p', { class: 'muted', style: 'margin:0' }, 'لا إشعارات بعد. تظهر هنا نتيجة كل عملية تنفذها.')));
+  const stop = onNotification(draw);
+  document.addEventListener('keydown', onKey, true);
+  draw();
+  setChildren(root, h('div', { class: 'scrim', onclick: close }),
+    h('div', { class: 'drawer alerts-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'التنبيهات' },
+      h('div', { class: 'drawer-head' }, h('h2', {}, 'التنبيهات'), h('div', { class: 'spacer' }), h('button', { class: 'btn ghost', onclick: close }, 'إغلاق', h('kbd', {}, 'Esc'))),
+      body));
 }
 
 async function boot() {
@@ -50,6 +101,13 @@ async function boot() {
   tickClock();
   setInterval(tickClock, 60_000);
   window.addEventListener('hashchange', render);
+  document.getElementById('help-btn').addEventListener('click', () => openHelp(currentRoute));
+  document.getElementById('alerts-btn').addEventListener('click', openAlerts);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'F1') { e.preventDefault(); if (!document.querySelector('dialog[open]')) openHelp(currentRoute); }
+  });
+  // بعد كل عملية ناجحة تتغير أرصدة وتواريخ، فتُحدَّث التنبيهات.
+  onNotification(() => { if (notifications[0]?.kind === 'success') refreshAlerts(); });
   render().catch((err) => toast(err.message, 'error'));
 }
 

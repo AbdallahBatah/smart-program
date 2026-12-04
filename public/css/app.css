@@ -220,9 +220,8 @@ dialog.ask p { margin: 0 0 12px; }
 dialog.ask .actions { display: flex; gap: 8px; justify-content: flex-start; margin-top: 14px; }
 
 /* التنبيهات */
-#toasts { position: fixed; bottom: 18px; inset-inline-start: 18px; z-index: 50; display: flex; flex-direction: column; gap: 8px; }
-.toast { background: var(--ink); color: #fff; padding: 10px 16px; border-radius: var(--radius); max-width: 420px; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
-.toast.error { background: var(--red); }
+#toasts { position: fixed; top: 14px; left: 50%; translate: -50% 0; z-index: 60; display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.toast { border-radius: var(--radius); max-width: 440px; box-shadow: 0 6px 20px rgba(10, 30, 25, .16); }
 
 @media (max-width: 900px) {
   .shell { grid-template-columns: 1fr; }
@@ -306,3 +305,73 @@ dialog.ask .actions { display: flex; gap: 8px; justify-content: flex-start; marg
   .pos-side { position: static; }
   .kv { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* الإشعارات بأنواعها */
+.toast { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px 10px 8px; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line-strong); border-inline-start: 5px solid var(--blue); min-width: 260px; animation: toast-in .16s ease-out; }
+@keyframes toast-in { from { translate: 0 8px; opacity: 0; } }
+.toast-icon { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; color: #fff; background: var(--blue); }
+.toast-text { flex: 1; }
+.toast-close { all: unset; cursor: pointer; color: var(--muted); padding: 0 4px; font-size: 16px; line-height: 1; }
+.toast-close:hover { color: var(--ink); }
+.toast.success { border-inline-start-color: var(--green); background: #f1faf5; } .toast.success .toast-icon { background: var(--green); }
+.toast.warning { border-inline-start-color: #d08a0c; background: #fff9ea; } .toast.warning .toast-icon { background: #d08a0c; }
+.toast.error { border-inline-start-color: var(--red); background: #fff3f1; color: var(--ink); } .toast.error .toast-icon { background: var(--red); }
+
+/* تأكيد الحفظ */
+.check { flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--green); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 17px; }
+.check.big { width: 56px; height: 56px; font-size: 30px; margin: 0 auto 10px; }
+.saved-banner { display: flex; gap: 12px; align-items: center; background: #f1faf5; border: 1px solid #a9d3c0; border-radius: var(--radius); padding: 12px 14px; margin-bottom: 12px; }
+.saved-card { text-align: center; padding: 26px 18px 22px; border-bottom: 1px solid var(--line); background: #f1faf5; }
+.saved-card h2 { font-size: 20px; color: var(--green); }
+.saved-facts { display: flex; justify-content: center; gap: 28px; margin: 14px 0 16px; flex-wrap: wrap; }
+.saved-facts small { display: block; color: var(--muted); font-size: 12.5px; }
+.saved-facts b { font-size: 17px; }
+.saved-actions { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+
+/* شريط أدوات المستند والتنقل */
+.doc-toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 20px; background: #eaf0ed; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.doc-nav { display: flex; align-items: center; gap: 6px; }
+.doc-toolbar .sep { width: 1px; align-self: stretch; background: var(--line-strong); margin: 0 4px; }
+
+/* أزرار القائمة الجانبية والتنبيهات */
+.side-tools { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-top: 1px solid rgba(255,255,255,.1); }
+.side-btn { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 12px; border-radius: var(--radius); color: #dbe9e3; }
+.side-btn:hover { background: rgba(255,255,255,.08); }
+.side-btn:focus-visible { outline: 2px solid #6fd3a9; outline-offset: -2px; }
+.side-btn kbd { background: rgba(255,255,255,.14); color: #dbe9e3; }
+.badge { min-width: 20px; padding: 0 6px; height: 20px; border-radius: 99px; background: #d08a0c; color: #fff; font-size: 12px; font-weight: 700; display: inline-grid; place-items: center; }
+.badge.bad { background: #d6453b; }
+.alert-list { list-style: none; margin: 0; padding: 0; }
+.alert-list li { display: flex; align-items: baseline; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.alert-list li:last-child { border-bottom: 0; }
+.alert-list .grow { flex: 1; }
+.help-list { margin: 0; padding-inline-start: 20px; }
+.help-list li { margin-bottom: 6px; }
+kbd.key { font-size: 12.5px; padding: 3px 8px; background: var(--paper); border: 1px solid var(--line-strong); color: var(--ink); }
+
+/* الطباعة: معاينة ثم ورقة */
+dialog.print-preview { width: min(860px, 96vw); }
+.preview-scroll { max-height: 62vh; overflow: auto; background: #dfe5e3; padding: 14px; border-radius: var(--radius); }
+.paper { background: #fff; color: #000; margin: 0 auto; font-size: 12px; line-height: 1.45; }
+.paper.thermal { width: 72mm; padding: 4mm 3mm; }
+.paper.a4 { width: 190mm; padding: 12mm; font-size: 13px; }
+.paper .p-head { text-align: center; border-bottom: 1px dashed #000; padding-bottom: 6px; margin-bottom: 6px; }
+.paper .p-name { font-size: 16px; font-weight: 700; }
+.paper .p-row { display: flex; justify-content: space-between; gap: 8px; }
+.paper .p-row.strong { font-weight: 700; font-size: 15px; border-top: 1px solid #000; margin-top: 4px; padding-top: 4px; }
+.paper .p-lines { width: 100%; border-collapse: collapse; margin: 6px 0; }
+.paper .p-lines th { text-align: start; border-bottom: 1px solid #000; padding: 2px 3px; font-weight: 700; }
+.paper .p-lines td { padding: 2px 3px; border-bottom: 1px dotted #999; vertical-align: top; }
+.paper .p-totals { margin-inline-start: auto; }
+.paper.a4 .p-totals { width: 70mm; }
+.paper .p-foot { text-align: center; margin-top: 8px; border-top: 1px dashed #000; padding-top: 6px; }
+#print-root { display: none; }
+@media print {
+  body > *:not(#print-root) { display: none !important; }
+  #print-root { display: block; }
+  #print-root .paper { margin: 0; }
+  body { background: #fff; }
+  body[data-print="thermal"] { width: 72mm; }
+}
+@media (max-width: 900px) { .side-tools { flex-direction: row; } }

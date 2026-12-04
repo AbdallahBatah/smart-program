@@ -3,7 +3,8 @@ import { h, money, formatDate, toast, setChildren } from '../ui.js';
 import { toFils, fromFils } from '../pricing.js';
 import { calcSale, parseSaleQty } from '../docs-calc.js';
 import { itemPicker } from '../item-picker.js';
-import { PAY_LABEL } from './documents.js';
+import { PAY_LABEL, openDocument } from './documents.js';
+import { printDocument } from '../print.js';
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const UNIT_LABEL = { strip: 'شريط', pill: 'حبة' };
@@ -12,6 +13,8 @@ const UNIT_LABEL = { strip: 'شريط', pill: 'حبة' };
 const tabs = [newTab()];
 let activeTab = 0;
 let tabCounter = 1;
+// آخر فاتورة حُفظت في هذه الجلسة: تظهر رسالة تأكيدها حتى إضافة أول مادة للفاتورة التالية.
+let lastSaved = null;
 
 function newTab() {
   return { lines: [], discountType: 'pct', discountValue: '', party: '', received: '' };
@@ -92,8 +95,21 @@ export async function salesPage(view) {
   function drawLines() {
     const t = tab();
     if (!t.lines.length) {
-      setChildren(tableWrap, h('div', { class: 'pos-empty' }, h('h2', { style: 'font-size:17px;color:var(--ink)' }, 'الفاتورة فارغة'),
-        h('p', {}, 'امسح باركود أول مادة. الكمية 0.002 تعني وحدتَي تجزئة، و1.002 علبة ووحدتين.')));
+      setChildren(tableWrap,
+        lastSaved ? h('div', { class: 'saved-card', role: 'status' },
+          h('div', { class: 'check big', 'aria-hidden': 'true' }, '✓'),
+          h('h2', {}, 'حُفظت الفاتورة ', h('span', { class: 'num' }, lastSaved.doc.number)),
+          h('div', { class: 'saved-facts' },
+            h('div', {}, h('small', {}, 'المبلغ'), h('b', { class: 'num' }, money(lastSaved.doc.total_fils))),
+            h('div', {}, h('small', {}, 'الدفع'), h('b', {}, lastSaved.doc.payments.map((p) => PAY_LABEL[p.method]).join(' + '))),
+            lastSaved.change ? h('div', {}, h('small', {}, 'الباقي للزبون'), h('b', { class: 'num' }, money(lastSaved.change))) : null,
+            h('div', {}, h('small', {}, 'المواد'), h('b', { class: 'num' }, lastSaved.doc.lines.length))),
+          h('div', { class: 'saved-actions' },
+            h('button', { class: 'btn primary', onclick: () => printDocument(lastSaved.doc, 'thermal') }, 'طباعة الإيصال', h('kbd', {}, 'F8')),
+            h('button', { class: 'btn', onclick: () => printDocument(lastSaved.doc, 'a4') }, 'طباعة A4'),
+            h('button', { class: 'btn', onclick: () => openDocument(lastSaved.doc.id) }, 'عرض الفاتورة'))) : null,
+        h('div', { class: 'pos-empty' }, h('h2', { style: 'font-size:17px;color:var(--ink)' }, lastSaved ? 'الفاتورة التالية' : 'الفاتورة فارغة'),
+          h('p', {}, 'امسح باركود أول مادة. الكمية 0.002 تعني وحدتَي تجزئة، و1.002 علبة ووحدتين.')));
       return;
     }
     setChildren(tbody, ...t.lines.map((l) => {
@@ -152,11 +168,14 @@ export async function salesPage(view) {
     tabs.push(newTab());
     activeTab = tabs.length - 1;
     draw();
+    toast('فُتحت فاتورة جديدة. الفاتورة السابقة معلّقة وتبقى في أعلى الشاشة.', 'info');
   }
   function closeTab() {
+    const closed = tab();
     tabs.splice(activeTab, 1);
     activeTab = Math.max(0, activeTab - 1);
     draw();
+    toast(closed.lines.length ? `أُغلقت ${closed.name} بدون حفظ (${closed.lines.length} مادة).` : `أُغلقت ${closed.name}.`, closed.lines.length ? 'warning' : 'info');
   }
 
   // حوار اختيار: تشغيلة عند تعددها، أو بديل عند انعدام الرصيد.
@@ -219,7 +238,11 @@ export async function salesPage(view) {
       const units = retailUnits(item);
       t.lines.push({ item, lot, qty: '1', unit: units[units.length - 1] || null, disc: '' });
     }
-    if (item.is_controlled) toast(`تنبيه: «${item.name}» دواء مراقب`, 'error');
+    // تنبيه قرب الانتهاء: أقل من 90 يوماً.
+    if (lot.expiry && lot.expiry <= new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10)) {
+      toast(`«${item.name}» تنتهي في ${formatDate(lot.expiry)}.`, 'warning');
+    }
+    if (item.is_controlled) toast(`«${item.name}» دواء مراقب. تأكد من الوصفة قبل الصرف.`, 'warning');
     draw();
   }
 
@@ -239,7 +262,9 @@ export async function salesPage(view) {
         lines: t.lines.map((l) => ({ item_id: l.item.id, lot_id: l.lot.id, qty: l.qty, unit: l.unit, discount_pct: Number(l.disc) || 0 })),
       });
       const got = toFils(t.received);
-      toast(`حُفظت ${doc.number} بقيمة ${money(doc.total_fils)}${method === 'cash' && got > doc.total_fils ? ` | الباقي ${money(got - doc.total_fils)}` : ''}`);
+      lastSaved = { doc, change: got > doc.total_fils && payments.some((p) => p.method === 'cash') ? got - doc.total_fils : 0 };
+      toast(`حُفظت الفاتورة ${doc.number} بقيمة ${money(doc.total_fils)}`);
+      for (const name of doc.controlled_items || []) toast(`«${name}» دواء مراقب: سجّل بيانات الوصفة.`, 'warning');
       tabs.splice(activeTab, 1);
       if (!tabs.length) tabs.push(newTab());
       activeTab = Math.min(activeTab, tabs.length - 1);
@@ -286,6 +311,17 @@ export async function salesPage(view) {
     });
   }
 
+  // يفتح آخر فاتورة بيع محفوظة، ومنها التنقل بالأسهم بين الفواتير.
+  async function openLastSale() {
+    try {
+      const { rows } = await api.get('/api/documents?type=sale&limit=1');
+      if (!rows.length) return toast('لا فواتير بيع محفوظة بعد.', 'info');
+      openDocument(rows[0].id);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
   async function loadToday() {
     try {
       const t = await api.get('/api/sales/today');
@@ -306,7 +342,9 @@ export async function salesPage(view) {
 
   function onKey(e) {
     if (document.querySelector('dialog[open]')) return;
+    if (document.getElementById('drawer-root').childElementCount) return;
     if (e.key === 'F2') { e.preventDefault(); picker.focus(); }
+    else if (e.key === 'F8') { e.preventDefault(); if (lastSaved) printDocument(lastSaved.doc, 'thermal'); else toast('لا فاتورة محفوظة في هذه الجلسة لطباعتها.', 'info'); }
     else if (e.key === 'F9') { e.preventDefault(); pay('cash'); }
     else if (e.key === 'F10') { e.preventDefault(); pay('card'); }
     else if (e.altKey && e.key.toLowerCase() === 'n') { e.preventDefault(); openTab(); }
@@ -314,7 +352,8 @@ export async function salesPage(view) {
   document.addEventListener('keydown', onKey);
 
   view.append(
-    h('div', { class: 'page-head' }, h('h1', {}, 'البيع'), h('div', { class: 'spacer' }), todayBox),
+    h('div', { class: 'page-head' }, h('h1', {}, 'البيع'), h('div', { class: 'spacer' }), todayBox,
+      h('button', { class: 'btn small', title: 'عرض آخر فاتورة بيع والتنقل بين الفواتير بالأسهم', onclick: openLastSale }, 'آخر فاتورة')),
     tabBar,
     h('div', { class: 'pos' },
       h('div', {}, h('div', { style: 'margin-bottom:10px' }, picker.el), tableWrap),

@@ -1,12 +1,14 @@
 import { api } from '../api.js';
 import { h, money, formatDate, toast, debounce, setChildren } from '../ui.js';
+import { printDocument } from '../print.js';
 
 export const PAY_LABEL = { cash: 'نقدي', card: 'بطاقة', cliq: 'CLIQ', wallet: 'محفظة', credit: 'ذمم', split: 'مقسّم', loan: 'إعارة' };
 const UNIT_LABEL = { strip: 'شريط', pill: 'حبة' };
 const PAGE = 50;
 
-// عرض مستند للقراءة في لوحة جانبية.
-export async function openDocument(id) {
+// عرض مستند للقراءة في لوحة جانبية، مع التنقل بين مستندات النوع نفسه والطباعة.
+// saved: رسالة تأكيد خضراء تظهر أعلى المستند بعد حفظه مباشرة.
+export async function openDocument(id, { saved = null } = {}) {
   let doc;
   try {
     doc = await api.get(`/api/documents/${id}`);
@@ -15,17 +17,41 @@ export async function openDocument(id) {
   }
   const root = document.getElementById('drawer-root');
   const isSale = doc.type === 'sale';
+  const nav = doc.nav || {};
   const close = () => { document.removeEventListener('keydown', onKey); root.replaceChildren(); };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const go = (target) => { if (target && target !== doc.id) { document.removeEventListener('keydown', onKey); openDocument(target); } };
+  const onKey = (e) => {
+    if (document.querySelector('dialog[open]')) return;
+    if (e.key === 'Escape') close();
+    // الواجهة من اليمين لليسار: السهم الأيمن للسابق والأيسر للتالي.
+    else if (e.key === 'ArrowRight') go(nav.prev_id);
+    else if (e.key === 'ArrowLeft') go(nav.next_id);
+    else if (e.key === 'Home') go(nav.first_id);
+    else if (e.key === 'End') go(nav.last_id);
+  };
   const kv = (label, value) => h('div', {}, h('small', {}, label), h('span', {}, value || '—'));
   const row = (label, value, cls = '') => h('div', { class: `row ${cls}` }, h('span', {}, label), h('b', { class: 'num' }, value));
+  const arrow = (label, title, target) => h('button', {
+    class: 'btn small', type: 'button', title, 'aria-label': title, disabled: !target || target === doc.id, onclick: () => go(target),
+  }, label);
 
   const drawer = h('div', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': doc.type_label },
     h('div', { class: 'drawer-head' },
       h('h2', {}, doc.type_label), h('span', { class: 'code num' }, doc.number),
       h('div', { class: 'spacer' }),
       h('button', { class: 'btn ghost', onclick: close }, 'إغلاق', h('kbd', {}, 'Esc'))),
+    h('div', { class: 'doc-toolbar' },
+      h('div', { class: 'doc-nav', role: 'group', 'aria-label': 'التنقل بين المستندات' },
+        arrow('⏮ الأول', 'أول مستند (Home)', nav.first_id),
+        arrow('▶ السابق', 'المستند السابق (السهم الأيمن)', nav.prev_id),
+        h('span', { class: 'muted num' }, nav.count ? `${nav.position} / ${nav.count}` : ''),
+        arrow('التالي ◀', 'المستند التالي (السهم الأيسر)', nav.next_id),
+        arrow('الأخير ⏭', 'آخر مستند (End)', nav.last_id)),
+      h('div', { class: 'spacer' }),
+      h('button', { class: 'btn small', type: 'button', onclick: () => printDocument(doc, 'thermal') }, 'طباعة إيصال'),
+      h('button', { class: 'btn small', type: 'button', onclick: () => printDocument(doc, 'a4') }, 'طباعة A4')),
     h('div', { class: 'drawer-body' },
+      saved ? h('div', { class: 'saved-banner', role: 'status' }, h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'), h('div', {}, h('b', {}, saved.title), h('div', {}, saved.text))) : null,
       h('section', { class: 'card' }, h('div', { class: 'kv' },
         kv('التاريخ', h('span', { class: 'num' }, formatDate(doc.doc_date))),
         kv(isSale ? 'الحساب' : 'المورد', isSale ? doc.party_name : doc.supplier_name),

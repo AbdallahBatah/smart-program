@@ -13,7 +13,7 @@ const read = (p) => readFileSync(join(root, p), 'utf8');
 // [المسار الفعلي، المسار الذي تستورده به بقية الملفات]
 const modules = [
   ['public/js/pricing.js'], ['public/js/docs-calc.js'], ['public/js/ui.js'],
-  ['scripts/demo-api.js', 'public/js/api.js'],
+  ['scripts/demo-api.js', 'public/js/api.js'], ['public/js/print.js'], ['public/js/help.js'],
   ['public/js/item-picker.js'], ['public/js/pages/item-card.js'], ['public/js/pages/items.js'],
   ['public/js/pages/definitions.js'], ['public/js/pages/documents.js'], ['public/js/pages/purchases.js'],
   ['public/js/pages/sales.js'], ['public/js/app.js'],
@@ -35,7 +35,7 @@ function wrap([file, alias = file]) {
   return `__m[${JSON.stringify(alias)}] = await (async () => {\n${code}\nreturn { ${names.join(', ')} };\n})();`;
 }
 
-const script = `const __m = {};\n${modules.map(wrap).join('\n')}`;
+const script = `window.__DEMO__ = true;\nconst __m = {};\n${modules.map(wrap).join('\n')}`;
 
 const banner = `
   <div class="demo-bar">نسخة تجريبية للمعاينة. ما تدخله يُحفظ في متصفحك فقط ولا يصل إلى البرنامج الفعلي.

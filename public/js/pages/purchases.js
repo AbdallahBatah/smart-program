@@ -215,9 +215,9 @@ export async function purchasesPage(view) {
             expiry: l.expiry, discount_pct: Number(l.disc) || 0, discount_kind: l.kind,
           })),
         });
-        toast(`حُفظ السند ${doc.number}. سجّل الرقم على فاتورة المورد.`);
+        toast(`حُفظ السند ${doc.number}`);
         showList();
-        openDocument(doc.id);
+        openDocument(doc.id, { saved: { title: `حُفظ السند ${doc.number}`, text: 'دخلت الكميات إلى المخزون. سجّل رقم السند على فاتورة المورد.' } });
       } catch (err) {
         showError(err.field, err.message);
       } finally {

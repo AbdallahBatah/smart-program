@@ -35,8 +35,18 @@ function loadDocument(db, id) {
     )
     .get(id);
   if (!doc) throw notFound('المستند غير موجود');
+  // التنقل بين مستندات النوع نفسه: الأول، السابق، التالي، الأخير.
+  const nav = db
+    .prepare(
+      `SELECT MIN(id) AS first_id, MAX(id) AS last_id,
+              MAX(CASE WHEN id < :id THEN id END) AS prev_id, MIN(CASE WHEN id > :id THEN id END) AS next_id,
+              COUNT(*) AS count, SUM(CASE WHEN id <= :id THEN 1 ELSE 0 END) AS position
+       FROM documents WHERE type = :type AND status = 'posted'`
+    )
+    .get({ id, type: doc.type });
   return {
     ...doc,
+    nav,
     type_label: TYPE_LABEL[doc.type],
     lines: db
       .prepare(
@@ -349,4 +359,29 @@ export function registerDocuments(router, db) {
   });
 
   router.get('/api/documents/:id', ({ params }) => loadDocument(db, intParam(params.id)));
+
+  // تنبيهات النظام: المنتهي، قريب الانتهاء، حد الطلب، واستحقاقات الموردين.
+  router.get('/api/alerts', () => {
+    const now = today();
+    const soon = new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);
+    const week = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+    const one = (sql, ...args) => db.prepare(sql).get(...args);
+    const perBox = '(MAX(1, i.strips_per_box) * MAX(1, i.pills_per_strip))';
+    const expired = one('SELECT COUNT(DISTINCT item_id) AS n FROM lots WHERE qty_base > 0 AND expiry IS NOT NULL AND expiry < ?', now).n;
+    const expiring = one('SELECT COUNT(DISTINCT item_id) AS n FROM lots WHERE qty_base > 0 AND expiry >= ? AND expiry <= ?', now, soon).n;
+    const stock = one(
+      `SELECT SUM(CASE WHEN i.is_active = 1 AND i.reorder_level > 0 AND COALESCE(st.q, 0) * 1.0 / ${perBox} <= i.reorder_level THEN 1 ELSE 0 END) AS reorder
+       FROM items i LEFT JOIN (SELECT item_id, SUM(qty_base) AS q FROM lots GROUP BY item_id) st ON st.item_id = i.id`
+    );
+    const overdue = one("SELECT COUNT(*) AS n, COALESCE(SUM(total_fils), 0) AS fils FROM documents WHERE type = 'purchase' AND status = 'posted' AND pay_mode = 'credit' AND due_date IS NOT NULL AND due_date < ?", now);
+    const due = one("SELECT COUNT(*) AS n, COALESCE(SUM(total_fils), 0) AS fils FROM documents WHERE type = 'purchase' AND status = 'posted' AND pay_mode = 'credit' AND due_date >= ? AND due_date <= ?", now, week);
+    const jod = (fils) => (fils / 1000).toFixed(3);
+    const alerts = [];
+    if (expired) alerts.push({ level: 'error', text: `${expired} مادة لها رصيد منتهي الصلاحية. النظام يمنع بيعها.`, route: 'items' });
+    if (overdue.n) alerts.push({ level: 'error', text: `${overdue.n} فاتورة مورد تجاوزت موعد السداد بقيمة ${jod(overdue.fils)}.`, route: 'purchases' });
+    if (due.n) alerts.push({ level: 'warning', text: `${due.n} فاتورة مورد تستحق خلال 7 أيام بقيمة ${jod(due.fils)}.`, route: 'purchases' });
+    if (expiring) alerts.push({ level: 'warning', text: `${expiring} مادة ينتهي رصيدها خلال 90 يوماً.`, route: 'items' });
+    if (stock.reorder) alerts.push({ level: 'warning', text: `${stock.reorder} مادة وصلت حد الطلب.`, route: 'items' });
+    return { alerts };
+  });
 }

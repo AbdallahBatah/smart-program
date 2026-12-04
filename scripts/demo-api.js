@@ -271,11 +271,17 @@ function handle(method, path, body = {}) {
     return row;
   }
 
+  if (head === 'alerts') return systemAlerts();
   if (head === 'purchases' && method === 'POST') return savePurchase(body);
   if (head === 'sales' && second === 'today') return salesToday();
   if (head === 'sales' && method === 'POST') return saveSale(body);
   if (head === 'documents') {
-    if (second) return db.docs.find((d) => d.id === id) || fail('المستند غير موجود');
+    if (second) {
+      const doc = db.docs.find((d) => d.id === id) || fail('المستند غير موجود');
+      const same = db.docs.filter((d) => d.type === doc.type).map((d) => d.id).sort((a, b) => a - b);
+      const at = same.indexOf(doc.id);
+      return { ...doc, nav: { first_id: same[0], last_id: same.at(-1), prev_id: same[at - 1] ?? null, next_id: same[at + 1] ?? null, count: same.length, position: at + 1 } };
+    }
     return listDocuments(url.searchParams);
   }
   if (head === 'items' && second === 'by-code') {
@@ -503,6 +509,21 @@ function listDocuments(params) {
     total: rows.length, total_fils: rows.reduce((sum, d) => sum + d.total_fils, 0), limit, offset,
     rows: rows.slice(offset, offset + limit).map((d) => ({ ...d, line_count: d.lines.length, lines: undefined })),
   };
+}
+
+function systemAlerts() {
+  const now = isoToday();
+  const soon = new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);
+  const live = db.lots.filter((l) => l.qty_base > 0 && l.expiry);
+  const expired = new Set(live.filter((l) => l.expiry < now).map((l) => l.item_id)).size;
+  const expiring = new Set(live.filter((l) => l.expiry >= now && l.expiry <= soon).map((l) => l.item_id)).size;
+  const ctx = context();
+  const reorder = db.items.map((i) => listRow(i, ctx)).filter((r) => r.is_active && r.reorder_level > 0 && r.stock_boxes <= r.reorder_level).length;
+  const alerts = [];
+  if (expired) alerts.push({ level: 'error', text: `${expired} مادة لها رصيد منتهي الصلاحية. النظام يمنع بيعها.`, route: 'items' });
+  if (expiring) alerts.push({ level: 'warning', text: `${expiring} مادة ينتهي رصيدها خلال 90 يوماً.`, route: 'items' });
+  if (reorder) alerts.push({ level: 'warning', text: `${reorder} مادة وصلت حد الطلب.`, route: 'items' });
+  return { alerts };
 }
 
 function salesToday() {
