@@ -140,3 +140,36 @@ test('التقارير: كل تقرير يعمل ويعيد أعمدة ومجا�
   assert.equal((await call('GET', '/api/reports/nope')).status, 404);
   await close();
 });
+
+test('الجرد: يضبط الرصيد ويسجل الفرق، وسنده لا يُحذف', async () => {
+  const { call, db, a, close } = await start([], {});
+  const lots = (await call('GET', `/api/stocktake/lots?item_id=${a.id}`)).body;
+  assert.equal(lots[0].qty_base, 10);
+  const doc = await call('POST', '/api/stocktake', { lines: [{ lot_id: lots[0].lot_id, counted: '7' }] });
+  assert.equal(doc.status, 200);
+  assert.equal(doc.body.number, 'STK-000001');
+  assert.equal(doc.body.lines[0].qty_base, -3);
+  assert.equal(doc.body.total_fils, -6000);
+  assert.equal(db.prepare('SELECT qty_base FROM lots WHERE id = ?').get(lots[0].lot_id).qty_base, 7);
+  const mv = (await call('GET', `/api/items/${a.id}/movements`)).body;
+  assert.equal(mv.rows[0].signed_base, -3);
+  assert.equal((await call('DELETE', `/api/documents/${doc.body.id}`)).status, 400);
+  assert.equal((await call('GET', '/api/stocktake/random?n=5')).body.length, 2);
+  await close();
+});
+
+test('دمج مادة وتعديل الأسعار بالجملة', async () => {
+  const { call, db, a, b, close } = await start([], {});
+  const m = await call('POST', `/api/items/${a.id}/merge`, { into_id: b.id });
+  assert.equal(m.status, 200);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM items').get().n, 1);
+  assert.equal(db.prepare('SELECT SUM(qty_base) AS q FROM lots WHERE item_id = ?').get(b.id).q, 20);
+  const preview = (await call('POST', '/api/items/bulk-price', { supplier_id: 1, pct: 10 })).body;
+  assert.equal(preview.applied, false);
+  assert.equal(preview.sample[0].new_fils, 3300);
+  await call('POST', '/api/items/bulk-price', { supplier_id: 1, pct: 10, apply: true });
+  assert.equal(db.prepare('SELECT sale_fils FROM items WHERE id = ?').get(b.id).sale_fils, 3300);
+  assert.equal(db.prepare('SELECT MIN(sale_fils) AS s FROM lots').get().s, 3300);
+  assert.equal((await call('POST', '/api/items/bulk-price', { pct: 10 })).status, 400);
+  await close();
+});

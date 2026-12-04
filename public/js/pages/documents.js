@@ -10,7 +10,7 @@ const REASON_LABEL = {
 };
 const UNIT_LABEL = { strip: 'شريط', pill: 'حبة' };
 const EDITABLE = ['sale', 'purchase', 'stock_in'];
-const NEW_ROUTE = { sale: 'sales', purchase: 'purchases', stock_in: 'purchases', sale_return: 'returns', purchase_return: 'returns', stock_out: 'returns', dispose: 'returns' };
+const NEW_ROUTE = { sale: 'sales', purchase: 'purchases', stock_in: 'purchases', sale_return: 'returns', purchase_return: 'returns', stock_out: 'returns', dispose: 'returns', stocktake: 'stocktake' };
 const PAGE = 50;
 
 // القائمة الظاهرة حالياً تُعاد تحميلها عند حذف مستند أو تعديله.
@@ -216,7 +216,7 @@ export async function invoicesPage(view) {
   view.append(h('div', { class: 'page-head' }, h('h1', {}, 'كشف الفواتير')));
   documentList(view, {
     types: [['sale', 'فاتورة مبيعات'], ['purchase', 'فاتورة مشتريات'], ['stock_in', 'سند إدخال'],
-      ['sale_return', 'مرتجع بيع'], ['purchase_return', 'مرتجع شراء'], ['stock_out', 'سند إخراج'], ['dispose', 'سند إتلاف']],
+      ['sale_return', 'مرتجع بيع'], ['purchase_return', 'مرتجع شراء'], ['stock_out', 'سند إخراج'], ['dispose', 'سند إتلاف'], ['stocktake', 'سند جرد']],
   });
   return () => document.getElementById('drawer-root').replaceChildren();
 }

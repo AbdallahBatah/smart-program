@@ -8,12 +8,13 @@ import { invoicesPage } from './pages/documents.js';
 import { vouchersPage } from './pages/vouchers.js';
 import { assistantPage } from './pages/assistant.js';
 import { reportsPage } from './pages/reports.js';
+import { stocktakePage } from './pages/stocktake.js';
 import { icon, autoIcons, NAV_ICONS } from './icons.js';
 import { openHelp } from './help.js';
 import { api } from './api.js';
 import { notifications, onNotification } from './ui.js';
 
-const routes = { assistant: assistantPage, sales: salesPage, purchases: purchasesPage, returns: vouchersPage, invoices: invoicesPage, items: itemsPage, definitions: definitionsPage, reports: reportsPage };
+const routes = { assistant: assistantPage, sales: salesPage, purchases: purchasesPage, returns: vouchersPage, invoices: invoicesPage, items: itemsPage, definitions: definitionsPage, reports: reportsPage, stocktake: stocktakePage };
 const HOME = 'sales';
 const view = document.getElementById('view');
 let cleanup = null;

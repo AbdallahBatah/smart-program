@@ -1,4 +1,5 @@
 import { api, lookups } from '../api.js';
+import { openBulkPrice } from '../stock-tools.js';
 import { h, money, formatDate, toast, debounce, setChildren, crudToolbar } from '../ui.js';
 import { openItemCard, closeItemCard } from './item-card.js';
 
@@ -44,7 +45,9 @@ export async function itemsPage(view) {
         edit: { disabled: true, title: 'اضغط على مادة لفتح بطاقتها وتعديلها' },
         delete: { disabled: true, title: 'افتح بطاقة المادة ثم اضغط «حذف»' },
       }).el,
-      h('span', { class: 'muted' }, 'اضغط على أي مادة لفتح بطاقتها.')),
+      h('span', { class: 'muted' }, 'اضغط على أي مادة لفتح بطاقتها.'),
+      h('div', { class: 'spacer', style: 'flex:1' }),
+      h('button', { class: 'btn small', type: 'button', title: 'رفع أو خفض أسعار البيع بنسبة لمورد أو تصنيف', onclick: async () => { if (await openBulkPrice()) reload(); } }, 'تعديل الأسعار بالجملة')),
     counters,
     h('div', { class: 'toolbar' },
       h('div', { class: 'search' }, search, h('kbd', {}, '/')),

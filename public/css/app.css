@@ -502,3 +502,8 @@ dialog.ask { border: 0; border-radius: 14px; box-shadow: 0 20px 60px rgba(7, 46,
 .rep-main { min-width: 0; }
 @media (max-width: 900px) { .rep { grid-template-columns: 1fr; } .rep-menu { position: static; max-height: none; } }
 .rep-paper table { width: 100%; border-collapse: collapse; font-size: 11px; } .rep-paper th, .rep-paper td { border-bottom: 1px solid #ccc; padding: 3px 5px; text-align: start; }
+
+/* الجرد */
+.stk-summary { display: flex; flex-wrap: wrap; gap: 22px; padding: 12px 4px; }
+.neg { color: var(--red); font-weight: 700; } .pos { color: var(--green); font-weight: 700; }
+.crud-bar .spacer { flex: 1; }

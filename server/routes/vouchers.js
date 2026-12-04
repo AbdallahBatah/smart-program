@@ -25,7 +25,7 @@ function toBase(text, item, n) {
   return q.boxes * perBox + q.units;
 }
 
-function insertDocument(db, d) {
+export function insertDocument(db, d) {
   const { seq, number } = nextNumber(db, d.type);
   const { lastInsertRowid } = db
     .prepare(
@@ -233,8 +233,10 @@ export function registerVouchers(router, db) {
       )
       .all(id)
       .map((r) => {
-        const qty = r.qty_base + r.bonus_base;
-        const incoming = IN_TYPES.includes(r.type);
+        // سند الجرد يحمل الفرق بإشارته: الموجب زيادة والسالب نقص.
+        const signed = r.qty_base + r.bonus_base;
+        const incoming = r.type === 'stocktake' ? signed >= 0 : IN_TYPES.includes(r.type);
+        const qty = Math.abs(signed);
         return { ...r, type_label: TYPE_LABEL[r.type], in_text: incoming ? stockText(qty, perBox) : '', out_text: incoming ? '' : stockText(qty, perBox), signed_base: incoming ? qty : -qty };
       });
     const totals = db
@@ -243,8 +245,8 @@ export function registerVouchers(router, db) {
          WHERE l.item_id = ? AND d.status = 'posted' GROUP BY d.type`
       )
       .all(id);
-    const inBase = totals.filter((t) => IN_TYPES.includes(t.type)).reduce((s, t) => s + t.qty, 0);
-    const outBase = totals.filter((t) => !IN_TYPES.includes(t.type)).reduce((s, t) => s + t.qty, 0);
+    const inBase = totals.filter((t) => IN_TYPES.includes(t.type) || t.type === 'stocktake').reduce((s, t) => s + t.qty, 0);
+    const outBase = totals.filter((t) => !IN_TYPES.includes(t.type) && t.type !== 'stocktake').reduce((s, t) => s + t.qty, 0);
     const { stock } = db.prepare('SELECT COALESCE(SUM(qty_base), 0) AS stock FROM lots WHERE item_id = ?').get(id);
     return {
       item, rows,

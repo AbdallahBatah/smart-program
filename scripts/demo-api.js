@@ -276,6 +276,7 @@ function handle(method, path, body = {}) {
 
   if (head === 'alerts') return systemAlerts();
   if (head === 'dashboard') return dashboard();
+  if (head === 'stocktake' || (head === 'items' && (second === 'bulk-price' || third === 'merge'))) fail('الجرد والدمج وتعديل الأسعار بالجملة تعمل في البرنامج الفعلي على Replit، وليست في النسخة التجريبية.');
   if (head === 'reports' && !second) return [{ key: 'demo', group: 'التقارير', title: 'التقارير في البرنامج الفعلي', hint: '', filters: [] }];
   if (head === 'reports') return { key: 'demo', title: 'التقارير', hint: 'التقارير (النواقص، المنتهية، عديمة الحركة، المبيعات، الأرباح، الضريبة وغيرها) تعمل في البرنامج الفعلي على Replit.', columns: [], rows: [], totals: {}, params: {} };
   if (head === 'ai' && second === 'status') return { enabled: false };

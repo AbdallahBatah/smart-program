@@ -3,10 +3,10 @@ import { bad, notFound, intParam, readJson } from '../http.js';
 import { calcPurchase, calcSale, parseSaleQty, formatSaleQty } from '../../public/js/docs-calc.js';
 import { stockText } from './items.js';
 
-export const PREFIX = { purchase: 'PUR', stock_in: 'IN', sale: 'SAL', sale_return: 'RSL', purchase_return: 'RPU', stock_out: 'OUT', dispose: 'DSP' };
+export const PREFIX = { purchase: 'PUR', stock_in: 'IN', sale: 'SAL', sale_return: 'RSL', purchase_return: 'RPU', stock_out: 'OUT', dispose: 'DSP', stocktake: 'STK' };
 export const TYPE_LABEL = {
   purchase: 'فاتورة مشتريات', stock_in: 'سند إدخال', sale: 'فاتورة مبيعات',
-  sale_return: 'مرتجع بيع', purchase_return: 'مرتجع شراء', stock_out: 'سند إخراج', dispose: 'سند إتلاف',
+  sale_return: 'مرتجع بيع', purchase_return: 'مرتجع شراء', stock_out: 'سند إخراج', dispose: 'سند إتلاف', stocktake: 'سند جرد',
 };
 const PAY_METHODS = ['cash', 'card', 'cliq', 'wallet', 'credit'];
 
@@ -421,6 +421,7 @@ export function registerDocuments(router, db) {
     const id = intParam(params.id);
     const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(id);
     if (!doc) throw notFound('المستند غير موجود');
+    if (doc.type === 'stocktake') throw bad('سند الجرد لا يُحذف. لتصحيحه أعد جرد المادة.');
     tx(db, () => {
       reverseDocument(db, doc);
       db.prepare("UPDATE documents SET status = 'void' WHERE id = ?").run(id);
