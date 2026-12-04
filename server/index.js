@@ -17,7 +17,7 @@ import { registerInsurance } from './routes/insurance.js';
 import { registerAccounting } from './routes/accounting.js';
 import { registerJofotara } from './routes/jofotara.js';
 import { createAuth } from './auth.js';
-import { requestContext } from './context.js';
+import { requestContext, hideCost } from './context.js';
 import { timingSafeEqual } from 'node:crypto';
 
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -63,7 +63,9 @@ export function createApp(db = openDb(), aiOpts = {}) {
         const found = router.match(req.method, url.pathname);
         if (!found) throw new HttpError(404, 'المسار غير موجود');
         const user = auth.authorize(req, req.method, url.pathname);
-        const result = await requestContext.run({ user }, () => found.handler({ req, res, params: found.params, query: url.searchParams }));
+        let result = await requestContext.run({ user }, () => found.handler({ req, res, params: found.params, query: url.searchParams }));
+        // من لا يملك صلاحية رؤية الكلفة لا تصله في شاشات المواد والبيع وكشف الفواتير. شاشات المشتريات لها صلاحيتها.
+        if (user && !user.permissions.includes('see_cost') && /^\/api\/(items|sales|documents|stocktake|alerts)/.test(url.pathname)) result = hideCost(result);
         return sendJson(res, 200, result);
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'الطريقة غير مسموحة');

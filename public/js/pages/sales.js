@@ -2,7 +2,7 @@ import { api } from '../api.js';
 import { h, money, formatDate, toast, setChildren, crudToolbar, confirmDialog } from '../ui.js';
 import { takeEdit } from '../edit-bus.js';
 import { checkInteractions } from '../ai-tools.js';
-import { autoSend } from '../jofotara-ui.js';
+import { sendToEinv, einvSubmitted } from '../jofotara-ui.js';
 import { toFils, fromFils } from '../pricing.js';
 import { calcSale, parseSaleQty } from '../docs-calc.js';
 import { itemPicker } from '../item-picker.js';
@@ -111,7 +111,15 @@ export async function salesPage(view) {
           h('div', { class: 'saved-actions' },
             h('button', { class: 'btn primary', onclick: () => printDocument(lastSaved.doc, 'thermal') }, 'طباعة الإيصال', h('kbd', {}, 'F8')),
             h('button', { class: 'btn', onclick: () => printDocument(lastSaved.doc, 'a4') }, 'طباعة A4'),
-            h('button', { class: 'btn', onclick: () => openDocument(lastSaved.doc.id) }, 'عرض الفاتورة'))) : null,
+            h('button', { class: 'btn', onclick: () => openDocument(lastSaved.doc.id) }, 'عرض الفاتورة'),
+            window.__DEMO__ ? null : einvSubmitted(lastSaved.doc)
+              ? h('span', { class: 'tag ok', style: 'align-self:center' }, 'معتمدة في الفوترة')
+              : h('button', { class: 'btn', title: 'إرسال هذه الفاتورة إلى نظام الفوترة الوطني', onclick: async (e) => {
+                  e.currentTarget.disabled = true;
+                  const r = await sendToEinv(lastSaved.doc);
+                  if (r?.ok) lastSaved.doc = await api.get(`/api/documents/${lastSaved.doc.id}`);
+                  draw();
+                } }, 'إرسال إلى الفوترة'))) : null,
         h('div', { class: 'pos-empty' }, h('h2', { style: 'font-size:17px;color:var(--ink)' }, lastSaved ? 'الفاتورة التالية' : 'الفاتورة فارغة'),
           h('p', {}, 'امسح باركود أول مادة. الكمية 0.002 تعني وحدتَي تجزئة، و1.002 علبة ووحدتين.')));
       return;
@@ -267,15 +275,13 @@ export async function salesPage(view) {
     }
     try {
       const doc = await api.post('/api/sales', {
-        replace_id: t.editDoc?.id, party_name: forced?.party || t.party, discount: discount(), payments, insurance: forced?.insurance,
+        replace_id: t.editDoc?.id, party_name: forced?.party || t.party, discount: discount(), payments, insurance: forced?.insurance || (t.patient ? { patient_id: t.patient.id } : undefined),
         lines: t.lines.map((l) => ({ item_id: l.item.id, lot_id: l.lot.id, qty: l.qty, unit: l.unit, discount_pct: Number(l.disc) || 0 })),
       });
       const got = toFils(t.received);
       lastSaved = { doc, change: got > doc.total_fils && payments.some((p) => p.method === 'cash') ? got - doc.total_fils : 0 };
       toast(t.editDoc ? `عُدّلت الفاتورة ${doc.number} وأصبحت قيمتها ${money(doc.total_fils)}` : `حُفظت الفاتورة ${doc.number} بقيمة ${money(doc.total_fils)}`);
       lastSaved.edited = !!t.editDoc;
-      // الإرسال إلى الفوترة في الخلفية: لا يؤخر الزبون التالي. عند الاعتماد يُحدَّث الإيصال ليحمل رمز QR.
-      autoSend(doc).then(async (r) => { if (r?.ok && lastSaved?.doc.id === doc.id) { lastSaved.doc = await api.get(`/api/documents/${doc.id}`); } });
       documentsChanged();
       for (const name of doc.controlled_items || []) toast(`«${name}» دواء مراقب: سجّل بيانات الوصفة.`, 'warning');
       tabs.splice(activeTab, 1);
@@ -286,6 +292,37 @@ export async function salesPage(view) {
     } catch (err) {
       toast(err.message, 'error');
     }
+  }
+
+  // اختيار مريض معرَّف: يُكتب اسمه على الفاتورة، يُطبَّق خصمه الثابت، وتدخل الفاتورة في سجله.
+  function patientDialog() {
+    const search = h('input', { type: 'search', placeholder: 'ابحث بالاسم أو الهاتف أو رقم البطاقة', autocomplete: 'off' });
+    const results = h('div', {});
+    let timer;
+    const pick = (p) => {
+      const t = tab();
+      t.patient = p;
+      t.party = p.name;
+      if (p.discount_pct > 0) { t.discountType = 'pct'; t.discountValue = String(p.discount_pct); }
+      dialog.close();
+      draw();
+      toast(p.discount_pct > 0 ? `المريض ${p.name}: طُبّق خصمه الثابت ${p.discount_pct}%.` : `المريض ${p.name}: ستدخل الفاتورة في سجله.`, 'info');
+    };
+    const load = async () => {
+      const rows = await api.get(`/api/patients?q=${encodeURIComponent(search.value.trim())}`).catch((err) => { toast(err.message, 'error'); return []; });
+      setChildren(results, rows.length ? h('table', { class: 'mini' }, h('tbody', {}, ...rows.slice(0, 12).map((p) => h('tr', { tabIndex: 0, style: 'cursor:pointer', onclick: () => pick(p), onkeydown: (e) => { if (e.key === 'Enter') pick(p); } },
+        h('td', {}, h('b', {}, p.name)), h('td', { class: 'num' }, p.phone || ''), h('td', {}, p.company_name || ''), h('td', { class: 'num' }, p.discount_pct ? `خصم ${p.discount_pct}%` : ''))))) : h('p', { class: 'muted' }, 'لا مرضى مطابقون. عرّف المريض من شاشة التأمين والمرضى.'));
+    };
+    search.oninput = () => { clearTimeout(timer); timer = setTimeout(load, 250); };
+    const dialog = h('dialog', { class: 'ask', style: 'width:min(560px,95vw)' }, h('h3', {}, 'اختيار مريض'), search, results,
+      h('div', { class: 'actions' },
+        tab().patient ? h('button', { class: 'btn', type: 'button', onclick: () => { const t = tab(); t.patient = null; t.party = ''; dialog.close(); draw(); } }, 'إزالة المريض من الفاتورة') : null,
+        h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'إغلاق')));
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+    search.focus();
+    load();
   }
 
   // بيع على التأمين: المريض يدفع نسبة التحمّل، وحصة الشركة تدخل في مطالبتها.
@@ -537,7 +574,7 @@ export async function salesPage(view) {
         h('div', { class: 'card', style: 'margin:0' },
           h('div', { class: 'with-add' }, discType, discValue),
           h('div', { class: 'with-add', style: 'margin-top:8px;align-items:center' }, received, h('span', { class: 'muted', style: 'white-space:nowrap' }, 'الباقي'), change),
-          h('div', { style: 'margin-top:8px' }, party)),
+          h('div', { class: 'with-add', style: 'margin-top:8px' }, party, h('button', { class: 'btn small', type: 'button', title: 'اختيار مريض معرَّف: خصمه الثابت وسجل مشترياته', onclick: patientDialog }, 'مريض'))),
         h('div', { class: 'pay-grid' },
           h('button', { class: 'btn primary', onclick: () => pay('cash') }, 'نقدي', h('kbd', {}, 'F9')),
           h('button', { class: 'btn primary', onclick: () => pay('card') }, 'بطاقة', h('kbd', {}, 'F10')),

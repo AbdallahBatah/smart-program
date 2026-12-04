@@ -49,6 +49,8 @@ export function usersCard() {
     const password = h('input', { type: 'password', class: 'ltr', autocomplete: 'new-password', placeholder: user ? 'اتركها فارغة لتبقى كما هي' : '6 خانات على الأقل' });
     const role = h('select', { disabled: isSetup }, ...Object.entries(session.roles).map(([v, r]) => h('option', { value: v, selected: (user?.role || (isSetup ? 'admin' : 'pharmacist')) === v }, r.label)));
     const active = h('input', { type: 'checkbox', checked: user ? user.is_active : true });
+    const maxDiscount = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr', value: user ? user.max_discount_pct : 100 });
+    const editDays = h('input', { type: 'text', inputMode: 'numeric', class: 'num ltr', value: user ? Math.min(user.edit_days, 3650) : 0 });
     const perms = h('div', { class: 'perm-grid' });
     let chosen = new Set(user ? user.permissions : session.roles[role.value]?.permissions || []);
     const drawPerms = () => setChildren(perms, ...Object.entries(session.permissions).map(([key, label]) =>
@@ -57,7 +59,7 @@ export function usersCard() {
     role.onchange = () => { chosen = new Set(session.roles[role.value].permissions); drawPerms(); };
     drawPerms();
     const save = async () => {
-      const body = { username: username.value, name: name.value, password: password.value, role: role.value, permissions: [...chosen], is_active: active.checked };
+      const body = { username: username.value, name: name.value, password: password.value, role: role.value, permissions: [...chosen], is_active: active.checked, max_discount_pct: maxDiscount.value, edit_days: editDays.value };
       try {
         if (isSetup) {
           await api.post('/api/setup', body);
@@ -78,7 +80,9 @@ export function usersCard() {
         h('div', { class: 'field w3' }, h('label', {}, 'اسم الدخول'), username),
         h('div', { class: 'field w3' }, h('label', {}, 'الاسم'), name),
         h('div', { class: 'field w3' }, h('label', {}, 'كلمة المرور'), password),
-        h('div', { class: 'field w3' }, h('label', {}, 'الدور'), role)),
+        h('div', { class: 'field w3' }, h('label', {}, 'الدور'), role),
+        isSetup ? null : h('div', { class: 'field w3' }, h('label', {}, 'أقصى خصم على فاتورة البيع %'), maxDiscount),
+        isSetup ? null : h('div', { class: 'field w3' }, h('label', {}, 'أيام تعديل فاتورة البيع'), editDays, h('div', { class: 'hint' }, '0 = في يومها فقط. المدير بلا حدود.'))),
       isSetup ? null : perms,
       user ? h('label', { class: 'check' }, active, ' الحساب فعّال') : null,
       h('div', { style: 'display:flex;gap:8px;margin-top:10px' },

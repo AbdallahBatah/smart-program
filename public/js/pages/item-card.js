@@ -130,6 +130,7 @@ export async function openItemCard(itemId, { onSaved } = {}) {
     const profit = Math.round(net - c);
     const pct = marginPct(c, s, t.rate_pct);
     const step = (label, value, cls = '') => h('div', { class: `step ${cls}` }, h('small', {}, label), h('b', { class: 'num' }, value));
+    build.classList.add('cost-col');
     setChildren(build, 
       step('التكلفة', money(c)), h('div', { class: 'op' }, '+'),
       step(`الضريبة ${t.rate_pct}%`, s ? money(taxAmount) : '—'), h('div', { class: 'op' }, '+'),
@@ -310,11 +311,11 @@ export async function openItemCard(itemId, { onSaved } = {}) {
     isNew ? null : h('section', { class: 'card' }, h('h3', {}, 'التشغيلات والرصيد: ', h('span', { class: 'num' }, item.stock_text)),
       item.lots.length
         ? h('table', { class: 'mini' },
-            h('thead', {}, h('tr', {}, h('th', {}, 'الانتهاء'), h('th', { class: 'end' }, 'الكمية'), h('th', { class: 'end' }, 'التكلفة'), h('th', { class: 'end' }, 'سعر البيع'), h('th', {}))),
+            h('thead', {}, h('tr', {}, h('th', {}, 'الانتهاء'), h('th', { class: 'end' }, 'الكمية'), h('th', { class: 'end cost-col' }, 'التكلفة'), h('th', { class: 'end' }, 'سعر البيع'), h('th', {}))),
             h('tbody', {}, ...item.lots.map((l) => h('tr', {},
               h('td', { class: 'num' }, formatDate(l.expiry)),
               h('td', { class: 'end num' }, l.qty_text),
-              h('td', { class: 'end num' }, money(l.cost_fils)),
+              h('td', { class: 'end num cost-col' }, money(l.cost_fils || 0)),
               h('td', { class: 'end num' }, money(l.sale_fils)),
               h('td', { class: 'end' }, h('button', {
                 class: 'btn small', type: 'button', title: 'تعديل تاريخ الانتهاء وسعر البيع',

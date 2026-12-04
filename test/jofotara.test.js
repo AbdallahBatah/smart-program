@@ -98,22 +98,23 @@ test('الإرسال: الترويسات والحالة ورمز QR، وإعاد
   } finally { await close(); }
 });
 
-test('قواعد الإرسال: استثناء طريقة دفع أو حساب، والإرسال اليدوي يتجاوزها', async () => {
-  const { call, sent, sale, close } = await start([OK(), OK(), OK()]);
+test('قواعد الإرسال: زر «إرسال حسب القواعد» يرسل المشمول فقط، وزر الفاتورة يرسلها دائماً، ولا إرسال تلقائي', async () => {
+  const { db, call, sent, sale, close } = await start([OK(), OK(), OK()]);
   try {
-    await call('PUT', '/api/jofotara/settings', { client_id: 'c', secret: 's', income_source: '1', tin: '2', name: 'ص', auto: true, methods: ['card', 'credit'], party_mode: 'except', parties: ['أحمد'] });
+    await call('PUT', '/api/jofotara/settings', { client_id: 'c', secret: 's', income_source: '1', tin: '2', name: 'ص', methods: ['card', 'credit'], party_mode: 'except', parties: ['أحمد'] });
     const cash = (await sale()).body;
     const card = (await sale({ payments: [{ method: 'card', amount_fils: 3000 }] })).body;
-    const ahmad = (await sale({ party_name: 'أحمد', payments: [{ method: 'credit', amount_fils: 3000 }] })).body;
+    await sale({ party_name: 'أحمد', payments: [{ method: 'credit', amount_fils: 3000 }] });
+    assert.equal(sent.length, 0); // الحفظ لا يرسل شيئاً
     const st = (await call('GET', '/api/jofotara/settings')).body;
     assert.equal(st.unsent, 1);
     assert.equal(st.skipped, 2);
-    assert.equal((await call('POST', `/api/jofotara/send/${cash.id}?auto=1`)).body.skipped, true);
-    assert.match((await call('POST', `/api/jofotara/send/${ahmad.id}?auto=1`)).body.reason, /الحساب مستثنى/);
-    assert.equal((await call('POST', `/api/jofotara/send/${card.id}?auto=1`)).body.ok, true);
+    assert.equal(st.auto, undefined);
     const batch = (await call('POST', '/api/jofotara/send-pending')).body;
-    assert.equal(batch.tried, 0);
-    assert.equal((await call('POST', `/api/jofotara/send/${cash.id}`)).body.ok, true); // يدوي
+    assert.equal(batch.sent, 1);
+    assert.equal(db.prepare('SELECT einv_status FROM documents WHERE id = ?').get(card.id).einv_status, 'SUBMITTED');
+    assert.equal(db.prepare('SELECT einv_status FROM documents WHERE id = ?').get(cash.id).einv_status, null);
+    assert.equal((await call('POST', `/api/jofotara/send/${cash.id}`)).body.ok, true); // زر الفاتورة
     assert.equal(sent.length, 2);
   } finally { await close(); }
 });

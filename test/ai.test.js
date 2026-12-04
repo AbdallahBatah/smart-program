@@ -351,3 +351,51 @@ test('المحاسبة: الميزان متوازن، المخزون يطابق 
     await close();
   }
 });
+
+test('حدود المستخدم: إخفاء الكلفة، حد الخصم، وأيام تعديل الفاتورة', async () => {
+  const db = openDb(':memory:');
+  const { server } = createApp(db, { env: {} });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (method, path, body, cookie) => {
+    const res = await fetch(base + path, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return { status: res.status, body: await res.json(), cookie: (res.headers.get('set-cookie') || '').split(';')[0] };
+  };
+  try {
+    await call('POST', '/api/suppliers', { name: 'م' });
+    const item = (await call('POST', '/api/items', { name: 'PANADOL', supplier_id: 1, tax_id: 2, cost_fils: 2000, sale_fils: 3000, strips_per_box: 1, pills_per_strip: 1 })).body;
+    await call('POST', '/api/purchases', { type: 'purchase', supplier_id: 1, ref_no: 'A', lines: [{ item_id: item.id, qty: '20', cost_fils: 2000, sale_fils: 3000, expiry: '2099-01-01' }] });
+    const lot = db.prepare('SELECT id FROM lots').get().id;
+    const admin = (await call('POST', '/api/setup', { username: 'admin', name: 'المدير', password: 'secret1' })).cookie;
+    await call('POST', '/api/users', { username: 'cash1', name: 'كاشير', password: 'secret2', role: 'cashier', permissions: ['sales', 'items_edit'], max_discount_pct: 10, edit_days: 1 }, admin);
+    const c = (await call('POST', '/api/login', { username: 'cash1', password: 'secret2' })).cookie;
+
+    // الكلفة مخفية عن الكاشير وظاهرة للمدير، وحفظه للمادة لا يمسّ الكلفة.
+    const seen = (await call('GET', `/api/items/${item.id}`, null, c)).body;
+    assert.equal(seen.cost_fils, undefined);
+    assert.equal(seen.lots[0].cost_fils, undefined);
+    assert.equal((await call('GET', `/api/items/${item.id}`, null, admin)).body.cost_fils, 2000);
+    const put = await call('PUT', `/api/items/${item.id}`, { ...seen, cost_fils: 1, name: 'PANADOL X' }, c);
+    assert.equal(put.status, 200);
+    assert.equal(db.prepare('SELECT cost_fils FROM items WHERE id = ?').get(item.id).cost_fils, 2000);
+
+    // حد الخصم.
+    const line = { lines: [{ item_id: item.id, lot_id: lot, qty: '1' }] };
+    const over = await call('POST', '/api/sales', { ...line, discount: { type: 'pct', value: 15 } }, c);
+    assert.equal(over.status, 400);
+    assert.match(over.body.error, /يتجاوز الحد/);
+    const ok = await call('POST', '/api/sales', { ...line, discount: { type: 'pct', value: 10 } }, c);
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.cost_fils, undefined);
+    assert.equal((await call('POST', '/api/sales', { ...line, discount: { type: 'pct', value: 50 } }, admin)).status, 200);
+
+    // أيام التعديل: فاتورة عمرها 3 أيام لا يعدّلها من حدّه يوم واحد، ويعدّلها المدير.
+    db.prepare("UPDATE documents SET doc_date = date('now', '-3 days') WHERE id = ?").run(ok.body.id);
+    const late = await call('POST', '/api/sales', { ...line, replace_id: ok.body.id }, c);
+    assert.equal(late.status, 400);
+    assert.match(late.body.error, /خلال 1 يوم/);
+    assert.equal((await call('POST', '/api/sales', { ...line, replace_id: ok.body.id }, admin)).status, 200);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});

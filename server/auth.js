@@ -7,12 +7,12 @@ import { currentUser } from './context.js';
 
 export const PERMISSIONS = {
   sales: 'البيع', purchases: 'المشتريات وسندات الإدخال', returns: 'المرتجعات وسندات الإخراج والإتلاف', docs_delete: 'حذف المستندات',
-  items_edit: 'تعديل المواد والأسعار', stocktake: 'الجرد', cash: 'الصندوق وإغلاق الوردية', reports: 'التقارير ولوحة المؤشرات (تُظهر الكلفة والربح)',
+  see_cost: 'رؤية الكلفة والربح في المواد والفواتير', items_edit: 'تعديل المواد والأسعار', stocktake: 'الجرد', cash: 'الصندوق وإغلاق الوردية', reports: 'التقارير ولوحة المؤشرات (تُظهر الكلفة والربح)',
   insurance: 'التأمين والمطالبات وتعريف المرضى', accounting: 'المحاسبة (القيود والقوائم المالية)', ai: 'المساعد الذكي', definitions: 'التعريفات والإعدادات ونقل البيانات', users: 'إدارة المستخدمين',
 };
 export const ROLES = {
   admin: { label: 'مدير', permissions: Object.keys(PERMISSIONS) },
-  pharmacist: { label: 'صيدلاني', permissions: ['sales', 'purchases', 'returns', 'items_edit', 'stocktake', 'cash', 'insurance', 'ai'] },
+  pharmacist: { label: 'صيدلاني', permissions: ['sales', 'purchases', 'returns', 'see_cost', 'items_edit', 'stocktake', 'cash', 'insurance', 'ai'] },
   cashier: { label: 'كاشير', permissions: ['sales', 'cash'] },
 };
 
@@ -47,6 +47,7 @@ const cookieOf = (req) => (String(req.headers.cookie || '').match(/(?:^|;\s*)sid
 export function createAuth(db) {
   const hasUsers = () => db.prepare('SELECT COUNT(*) AS n FROM users').get().n > 0;
   const publicUser = (u) => u && { id: u.id, username: u.username, name: u.name, role: u.role, role_label: ROLES[u.role]?.label || u.role, is_active: !!u.is_active,
+    max_discount_pct: u.role === 'admin' ? 100 : u.max_discount_pct, edit_days: u.role === 'admin' ? 36500 : u.edit_days,
     permissions: u.role === 'admin' ? Object.keys(PERMISSIONS) : JSON.parse(u.permissions_json || '[]') };
 
   function userOf(req) {
@@ -85,7 +86,11 @@ export function createAuth(db) {
     if ((requirePassword || password) && password.length < 6) throw bad('كلمة المرور 6 خانات على الأقل', 'password');
     const role = ROLES[body.role] ? body.role : 'pharmacist';
     const permissions = Array.isArray(body.permissions) ? body.permissions.filter((p) => PERMISSIONS[p]) : ROLES[role].permissions;
-    return { username, name, password, role, permissions: role === 'admin' ? Object.keys(PERMISSIONS) : permissions };
+    const maxDiscount = body.max_discount_pct === undefined || body.max_discount_pct === '' ? 100 : Number(body.max_discount_pct);
+    const editDays = body.edit_days === undefined || body.edit_days === '' ? 0 : Math.round(Number(body.edit_days));
+    if (!(maxDiscount >= 0 && maxDiscount <= 100)) throw bad('أقصى خصم بين 0 و100', 'max_discount_pct');
+    if (!(editDays >= 0 && editDays <= 3650)) throw bad('أيام التعديل رقم صحيح من 0 فأكثر', 'edit_days');
+    return { username, name, password, role, maxDiscount, editDays, permissions: role === 'admin' ? Object.keys(PERMISSIONS) : permissions };
   }
 
   function register(router) {
@@ -133,8 +138,8 @@ export function createAuth(db) {
       const u = cleanUser(await readJson(req), { requirePassword: true });
       if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(u.username)) throw bad('اسم الدخول مستخدم', 'username');
       const salt = randomBytes(16).toString('hex');
-      const id = Number(db.prepare('INSERT INTO users (username, name, pass_hash, salt, role, permissions_json) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(u.username, u.name, hash(u.password, salt), salt, u.role, JSON.stringify(u.permissions)).lastInsertRowid);
+      const id = Number(db.prepare('INSERT INTO users (username, name, pass_hash, salt, role, permissions_json, max_discount_pct, edit_days) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(u.username, u.name, hash(u.password, salt), salt, u.role, JSON.stringify(u.permissions), u.maxDiscount, u.editDays).lastInsertRowid);
       audit(db, { entity: 'users', entityId: id, action: 'create', after: { username: u.username, role: u.role } });
       return publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id));
     });
@@ -149,7 +154,7 @@ export function createAuth(db) {
       // لا يبقى البرنامج بلا مدير فعّال.
       const otherAdmins = db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND is_active = 1 AND id <> ?").get(id).n;
       if (old.role === 'admin' && (u.role !== 'admin' || !active) && !otherAdmins) throw bad('لا يمكن إيقاف آخر مدير أو تغيير دوره.');
-      db.prepare('UPDATE users SET name = ?, role = ?, permissions_json = ?, is_active = ? WHERE id = ?').run(u.name, u.role, JSON.stringify(u.permissions), active, id);
+      db.prepare('UPDATE users SET name = ?, role = ?, permissions_json = ?, is_active = ?, max_discount_pct = ?, edit_days = ? WHERE id = ?').run(u.name, u.role, JSON.stringify(u.permissions), active, u.maxDiscount, u.editDays, id);
       if (u.password) {
         const salt = randomBytes(16).toString('hex');
         db.prepare('UPDATE users SET pass_hash = ?, salt = ? WHERE id = ?').run(hash(u.password, salt), salt, id);

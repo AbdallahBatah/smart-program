@@ -1,3 +1,4 @@
+import { canSeeCost } from '../context.js';
 import { audit, getSetting, setSetting, tx } from '../db.js';
 import { bad, notFound, intParam, readJson } from '../http.js';
 
@@ -297,7 +298,10 @@ export function registerItems(router, db) {
     const id = intParam(params.id);
     const before = db.prepare('SELECT * FROM items WHERE id = ?').get(id);
     if (!before) throw notFound('المادة غير موجودة');
-    const { item, barcodes } = parseItem(db, await readJson(req));
+    const body = await readJson(req);
+    // من لا يرى الكلفة لا يغيّرها: تبقى كما هي مهما أرسل المتصفح.
+    if (!canSeeCost()) body.cost_fils = before.cost_fils;
+    const { item, barcodes } = parseItem(db, body);
 
     // الكميات مخزنة بأصغر وحدة. تغيير التعبئة مع وجود رصيد مسموح فقط إذا بقي عدد الوحدات في العلبة
     // كما هو أو تضاعف (مثل 3 وحدات تصبح 3 أشرطة × 10 حبات)، فتُضرب الأرصدة بنفس المعامل.

@@ -129,6 +129,7 @@ async function boot() {
   showPharmacyName();
   // إخفاء الشاشات التي لا يملك المستخدم صلاحيتها، وإظهار اسمه وزر الخروج.
   document.querySelectorAll('.nav a').forEach((a) => { a.hidden = !can(ROUTE_PERM[a.dataset.route]) || (a.dataset.route === 'definitions' && !can('definitions') && !can('users')); });
+  document.body.classList.toggle('no-cost', !can('see_cost'));
   if (session.user) {
     document.querySelector('.side-tools').append(h('button', { class: 'side-btn', type: 'button', title: 'تسجيل الخروج', onclick: async () => { await api.post('/api/logout'); location.reload(); } },
       icon('undo'), `خروج (${session.user.name})`));

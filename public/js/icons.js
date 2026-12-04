@@ -51,7 +51,7 @@ const BY_WORD = {
   جديد: 'plus', إضافة: 'plus', أضف: 'plus', فاتورة: 'file', تعديل: 'edit', عدّل: 'edit', حذف: 'trash', إزالة: 'trash', حفظ: 'save', تنفيذ: 'check',
   تراجع: 'undo', إلغاء: 'undo', طباعة: 'print', بحث: 'search', إغلاق: 'close', تحديث: 'refresh', عرض: 'eye', القائمة: 'list', قراءة: 'camera', تصوير: 'camera',
   فحص: 'shield', معلومات: 'info', حركة: 'history', سند: 'swap', آخر: 'history', اسأل: 'spark', إرشاد: 'spark', اختيار: 'upload', تصدير: 'download',
-  جرد: 'check', دمج: 'swap', سحب: 'refresh', تأمين: 'shield', تحصيل: 'cash', نقدي: 'cash', بطاقة: 'cash', إدخالها: 'check', محاولة: 'refresh',
+  جرد: 'check', دمج: 'swap', سحب: 'refresh', تأمين: 'shield', إرسال: 'upload', تحصيل: 'cash', نقدي: 'cash', بطاقة: 'cash', إدخالها: 'check', محاولة: 'refresh',
 };
 
 export const NAV_ICONS = {

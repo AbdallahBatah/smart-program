@@ -13,17 +13,15 @@ export function einvQr(doc, cls = 'einv-qr') {
   return svg ? h('div', { class: cls }, svg, h('small', {}, 'فاتورة معتمدة في نظام الفوترة الوطني')) : null;
 }
 
-// يرسل الفاتورة بعد حفظها إن كان الإرسال التلقائي مفعّلاً وتنطبق عليها القواعد. لا يعطّل البيع إن فشل.
-export async function autoSend(doc) {
-  if (window.__DEMO__) return null;
+// زر إرسال فاتورة واحدة. يعيد نتيجة الإرسال أو null.
+export async function sendToEinv(doc) {
   try {
-    const r = await api.post(`/api/jofotara/send/${doc.id}?auto=1`);
-    if (r.skipped) return null;
-    if (r.ok) toast(`أُرسلت ${doc.number} إلى نظام الفوترة واعتُمدت.`);
-    else toast(`لم تُعتمد ${doc.number} في نظام الفوترة: ${r.error}`, 'warning');
+    const r = await api.post(`/api/jofotara/send/${doc.id}`);
+    if (r.ok) toast(`اعتُمدت ${doc.number} في نظام الفوترة الوطني.`);
+    else toast(`لم تُعتمد ${doc.number}: ${r.error}`, 'error');
     return r;
   } catch (err) {
-    toast(`${doc.number} لم تُرسل إلى الفوترة: ${err.message}`, 'warning');
+    toast(err.message, 'error');
     return null;
   }
 }
@@ -91,7 +89,6 @@ export function jofotaraCard() {
     const tin = h('input', { type: 'text', class: 'num ltr', value: s.tin, placeholder: 'الرقم الضريبي للصيدلية' });
     const name = h('input', { type: 'text', value: s.name, placeholder: 'كما هو مسجل في ضريبة الدخل والمبيعات' });
     const zero = h('select', {}, h('option', { value: 'Z', selected: s.zero_category === 'Z' }, 'معفاة من الضريبة (Z)'), h('option', { value: 'O', selected: s.zero_category === 'O' }, 'خاضعة لنسبة الصفر (O)'));
-    const auto = h('input', { type: 'checkbox', checked: s.auto });
     const methods = new Set(s.methods);
     const mode = h('select', {}, ...[['all', 'كل الحسابات'], ['except', 'كل الحسابات ما عدا المذكورة'], ['only', 'الحسابات المذكورة فقط']].map(([v, t]) => h('option', { value: v, selected: s.party_mode === v }, t)));
     const parties = h('textarea', { rows: 3, placeholder: 'اسم حساب في كل سطر، كما يُكتب في خانة اسم الحساب بالفاتورة' }, s.parties.join('\n'));
@@ -101,7 +98,7 @@ export function jofotaraCard() {
     const save = async () => {
       try {
         await api.put('/api/jofotara/settings', { client_id: clientId.value, secret: secret.value, income_source: income.value, tin: tin.value, name: name.value, zero_category: zero.value,
-          auto: auto.checked, methods: [...methods], party_mode: mode.value, parties: parties.value.split('\n') });
+          methods: [...methods], party_mode: mode.value, parties: parties.value.split('\n') });
         toast('حُفظت إعدادات الفوترة');
         draw();
       } catch (err) {
@@ -119,10 +116,10 @@ export function jofotaraCard() {
       }
       draw();
     };
-    const pendingBtn = h('button', { class: 'btn', type: 'button', disabled: !s.ready || !s.unsent }, `إرسال غير المرسل (${s.unsent})`);
+    const pendingBtn = h('button', { class: 'btn', type: 'button', disabled: !s.ready || !s.unsent }, `إرسال حسب القواعد (${s.unsent})`);
     pendingBtn.onclick = () => sendPending(pendingBtn);
     setChildren(box,
-      h('p', { class: s.ready ? 'ai-summary ok' : 'ai-summary warn' }, s.ready ? `الربط جاهز. معتمدة: ${s.sent} · بانتظار الإرسال: ${s.unsent} · مرفوضة: ${s.rejected} · مستثناة بالقواعد: ${s.skipped}` : 'أكمل الحقول الخمسة الأولى ليعمل الإرسال. تجدها في موقع الفوترة ← ربط الأجهزة.'),
+      h('p', { class: s.ready ? 'ai-summary ok' : 'ai-summary warn' }, s.ready ? `الربط جاهز. معتمدة: ${s.sent} · تنطبق عليها القواعد ولم تُرسل: ${s.unsent} · مرفوضة: ${s.rejected} · خارج القواعد: ${s.skipped}` : 'أكمل الحقول الخمسة الأولى ليعمل الإرسال. تجدها في موقع الفوترة ← ربط الأجهزة.'),
       h('div', { class: 'fields' },
         h('div', { class: 'field w6' }, h('label', {}, 'رقم المستخدم (Client ID)'), clientId),
         h('div', { class: 'field w6' }, h('label', {}, 'المفتاح السري (Secret Key)'), secret, h('div', { class: 'hint' }, 'يُحفظ في قاعدة البرنامج ولا يُعرض بعد الحفظ.')),
@@ -131,12 +128,12 @@ export function jofotaraCard() {
         h('div', { class: 'field w6' }, h('label', {}, 'اسم البائع المسجل'), name),
         h('div', { class: 'field w6' }, h('label', {}, 'المواد بضريبة 0% تُرسل على أنها'), zero)),
       h('h4', { class: 'bs-head' }, 'قواعد الإرسال'),
-      h('label', { class: 'check' }, auto, ' إرسال الفاتورة تلقائياً عند حفظها'),
+      h('p', { class: 'muted' }, 'لا يُرسل البرنامج أي فاتورة تلقائياً. الإرسال بزر «إرسال إلى الفوترة» داخل كل فاتورة مبيعات، أو بزر «إرسال حسب القواعد» أدناه.'),
       h('div', { style: 'margin:10px 0 4px' }, 'طرق الدفع التي تُرسل فواتيرها:'),
       h('div', { class: 'perm-grid', style: 'grid-template-columns:repeat(auto-fill,minmax(120px,1fr))' }, ...METHODS.map(([v, t]) =>
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: methods.has(v), onchange: (e) => { if (e.target.checked) methods.add(v); else methods.delete(v); } }), ` ${t}`))),
       h('div', { class: 'fields' }, h('div', { class: 'field w6' }, h('label', {}, 'الحسابات'), mode), h('div', { class: 'field w6' }, parties)),
-      h('p', { class: 'hint' }, 'القواعد تحكم الإرسال التلقائي وزر «إرسال غير المرسل». زر الإرسال داخل الفاتورة يرسلها دائماً. الفاتورة المقسّمة تُرسل إن كانت إحدى طرق دفعها مشمولة.'),
+      h('p', { class: 'hint' }, 'القواعد تحكم زر «إرسال حسب القواعد» فقط. زر الإرسال داخل الفاتورة يرسلها دائماً. الفاتورة المقسّمة تدخل إن كانت إحدى طرق دفعها مشمولة.'),
       h('div', { style: 'display:flex;gap:8px;margin-top:10px' }, h('button', { class: 'btn primary', type: 'button', onclick: save }, 'حفظ إعدادات الفوترة'), pendingBtn));
   }
   draw();

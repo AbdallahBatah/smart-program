@@ -1,3 +1,4 @@
+import { currentUser } from '../context.js';
 import { audit, getSetting, setSetting, tx } from '../db.js';
 import { bad, notFound, intParam, readJson } from '../http.js';
 import { calcPurchase, calcSale, parseSaleQty, formatSaleQty } from '../../public/js/docs-calc.js';
@@ -248,6 +249,12 @@ export function registerDocuments(router, db) {
     if (!Array.isArray(body.lines) || !body.lines.length) throw bad('الفاتورة فارغة. أضف مادة أولاً.');
     const now = today();
     const replace = replaceTarget(db, body, ['sale']);
+    const user = currentUser();
+    // تعديل فاتورة بيع: ضمن عدد الأيام المسموح للمستخدم.
+    if (replace && user && user.role !== 'admin') {
+      const age = Math.floor((Date.parse(now) - Date.parse(replace.doc_date)) / 86400000);
+      if (age > user.edit_days) throw bad(user.edit_days ? `تعديل الفواتير مسموح لك خلال ${user.edit_days} يوم من تاريخها. هذه الفاتورة عمرها ${age} يوماً. راجع المدير.` : 'تعديل الفواتير مسموح لك في يومها فقط. راجع المدير.');
+    }
 
     const lines = body.lines.map((raw, index) => {
       const n = index + 1;
@@ -301,6 +308,11 @@ export function registerDocuments(router, db) {
       lines: lines.map((l) => ({ boxes: l.q.boxes, units: l.q.units, box_fils: l.box_fils, unit_fils: l.unit_fils, discount_pct: l.discount_pct, tax_pct: l.tax_pct })),
       discount,
     });
+    // حد الخصم للمستخدم: مجموع خصم السطور والفاتورة نسبةً إلى المجموع قبل الخصم.
+    if (user && user.role !== 'admin' && calc.gross_fils > 0) {
+      const given = ((calc.gross_fils - calc.total_fils) / calc.gross_fils) * 100;
+      if (given > user.max_discount_pct + 0.005) throw bad(`الخصم ${given.toFixed(1)}% يتجاوز الحد المسموح لك (${user.max_discount_pct}%). راجع المدير.`, 'discount');
+    }
     if (discount && discount.type === 'final' && Math.round(discount.value) > calc.gross_fils - calc.line_discount_fils) {
       throw bad('السعر النهائي أعلى من مجموع الفاتورة', 'discount');
     }

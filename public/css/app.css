@@ -541,3 +541,8 @@ dialog.ask { border: 0; border-radius: 14px; box-shadow: 0 20px 60px rgba(7, 46,
 .qr { width: 100%; height: auto; display: block; }
 .paper .p-qr { width: 34mm; margin: 8px auto 4px; text-align: center; } .paper .p-qr small { display: block; font-size: 9px; margin-top: 2px; }
 .paper.a4 .p-qr { width: 38mm; }
+
+/* من لا يملك صلاحية رؤية الكلفة: تُخفى أعمدة وحقول الكلفة والربح */
+.no-cost .cost-col, .no-cost [data-field="cost_fils"] { display: none !important; }
+
+.label-qr { justify-content: center; } .label-qr .qr { width: auto; height: 100%; }

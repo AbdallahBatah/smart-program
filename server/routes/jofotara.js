@@ -7,7 +7,6 @@ import { bad, HttpError, notFound, intParam, readJson } from '../http.js';
 import { currentUserName } from '../context.js';
 
 const API_URL = 'https://backend.jofotara.gov.jo/core/invoices/';
-const KEYS = ['jofotara_client_id', 'jofotara_secret', 'jofotara_income_source', 'jofotara_tin', 'jofotara_name', 'jofotara_zero_category', 'jofotara_auto'];
 const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\r\n\t]+/g, ' ').trim();
 // مبلغ بالدينار حتى 9 خانات عشرية بلا أصفار زائدة، وبثلاث خانات على الأقل.
 const dec = (n) => {
@@ -72,7 +71,7 @@ export function registerJofotara(router, db, opts = {}) {
   const cfg = () => ({
     clientId: getSetting(db, 'jofotara_client_id', ''), secret: getSetting(db, 'jofotara_secret', ''), incomeSource: getSetting(db, 'jofotara_income_source', ''),
     tin: getSetting(db, 'jofotara_tin', ''), name: getSetting(db, 'jofotara_name', '') || getSetting(db, 'pharmacy_name', ''),
-    zeroCategory: getSetting(db, 'jofotara_zero_category', 'Z') === 'O' ? 'O' : 'Z', auto: getSetting(db, 'jofotara_auto', '0') === '1',
+    zeroCategory: getSetting(db, 'jofotara_zero_category', 'Z') === 'O' ? 'O' : 'Z',
   });
   const UNSENT = "type IN ('sale','sale_return') AND status = 'posted' AND legacy = 0 AND (einv_status IS NULL OR einv_status = 'NOT_SUBMITTED')";
   // قواعد الإرسال: أي طرق دفع تُرسل، وأي حسابات تُستثنى أو تُقصر عليها.
@@ -103,7 +102,7 @@ export function registerJofotara(router, db, opts = {}) {
   router.get('/api/jofotara/settings', () => {
     const c = cfg();
     return {
-      client_id: c.clientId, has_secret: !!c.secret, income_source: c.incomeSource, tin: c.tin, name: c.name, zero_category: c.zeroCategory, auto: c.auto, ready: ready(c),
+      client_id: c.clientId, has_secret: !!c.secret, income_source: c.incomeSource, tin: c.tin, name: c.name, zero_category: c.zeroCategory, ready: ready(c),
       methods: rules().methods, party_mode: rules().mode, parties: JSON.parse(getSetting(db, 'jofotara_parties', '[]') || '[]'),
       unsent: eligible().length, skipped: pending().length - eligible().length,
       rejected: one("SELECT COUNT(*) AS n FROM documents WHERE einv_status = 'NOT_SUBMITTED' AND status = 'posted'").n,
@@ -128,7 +127,6 @@ export function registerJofotara(router, db, opts = {}) {
     }
     if (b.name !== undefined) setSetting(db, 'jofotara_name', clean(b.name));
     if (b.zero_category !== undefined) setSetting(db, 'jofotara_zero_category', b.zero_category === 'O' ? 'O' : 'Z');
-    if (b.auto !== undefined) setSetting(db, 'jofotara_auto', b.auto ? '1' : '0');
     if (Array.isArray(b.methods)) setSetting(db, 'jofotara_methods', JSON.stringify(b.methods.filter((m) => METHODS.includes(m))));
     if (b.party_mode !== undefined) setSetting(db, 'jofotara_party_mode', ['except', 'only'].includes(b.party_mode) ? b.party_mode : 'all');
     if (Array.isArray(b.parties)) setSetting(db, 'jofotara_parties', JSON.stringify([...new Set(b.parties.map((x) => String(x).trim()).filter(Boolean))].slice(0, 500)));
@@ -189,22 +187,13 @@ export function registerJofotara(router, db, opts = {}) {
     return { ok, id: docId, number: doc.number, status: ok ? status : 'NOT_SUBMITTED', qr: ok ? data.EINV_QR : null, error: ok ? null : message, http_status: res.status };
   }
 
-  // إرسال فاتورة واحدة. الإرسال اليدوي يتجاوز قواعد الاستثناء عمداً (force)، والتلقائي يحترمها.
-  router.post('/api/jofotara/send/:id', ({ params, query }) => {
-    const id = intParam(params.id);
-    if (query.get('auto') === '1') {
-      if (!cfg().auto) return { ok: false, skipped: true, reason: 'الإرسال التلقائي غير مفعّل' };
-      const doc = one('SELECT id, pay_mode, party_name FROM documents WHERE id = ?', id);
-      const reason = doc && skipReason(doc);
-      if (reason) return { ok: false, skipped: true, reason };
-    }
-    return send(id);
-  });
+  // إرسال فاتورة واحدة بزرها. لا إرسال تلقائي في البرنامج: الإرسال بزر الفاتورة أو بزر «إرسال حسب القواعد» فقط.
+  router.post('/api/jofotara/send/:id', ({ params }) => send(intParam(params.id)));
 
   // معاينة ملف XML قبل الإرسال (للتدقيق مع المحاسب أو الدعم الفني).
   router.get('/api/jofotara/xml/:id', ({ params }) => ({ xml: prepare(intParam(params.id)).xml }));
 
-  // إرسال غير المرسل: الفواتير أولاً ثم المرتجعات، بالترتيب، حتى 50 في المرة.
+  // إرسال حسب القواعد: غير المرسل الذي تنطبق عليه قواعد طرق الدفع والحسابات. الفواتير أولاً ثم المرتجعات، حتى 50 في المرة.
   router.post('/api/jofotara/send-pending', async () => {
     const ids = eligible().slice(0, 50).map((r) => r.id);
     const results = [];
