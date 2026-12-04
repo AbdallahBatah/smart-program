@@ -40,7 +40,8 @@ export function createApp(db = openDb(), aiOpts = {}) {
   registerAccounting(router, db);
   registerJofotara(router, db, aiOpts);
   registerOffline(router, db, publicDir);
-  const auth = createAuth(db);
+  const env = aiOpts.env || process.env;
+  const auth = createAuth(db, env);
   auth.register(router);
 
   // حماية بكلمة مرور: إن وُضع APP_PASSWORD في إعدادات التشغيل (Secrets) يطلب المتصفح كلمة المرور قبل فتح أي صفحة أو بيانات.
@@ -54,8 +55,24 @@ export function createApp(db = openDb(), aiOpts = {}) {
     return given.length === want.length && timingSafeEqual(given, want);
   };
 
+  // رؤوس أمان على كل رد. لا نمنع العرض داخل إطار لأن معاينة Replit تعرض البرنامج في إطار.
+  const CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'";
+  // طلبات التعديل تُقبل من صفحات البرنامج نفسه فقط (حماية من الطلبات المزوّرة من مواقع أخرى).
+  const sameOrigin = (req) => {
+    const origin = req.headers.origin;
+    if (!origin || origin === 'null') return !origin;
+    let host;
+    try { host = new URL(origin).host; } catch { return false; }
+    return host === req.headers.host || host === String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+  };
+
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://localhost');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('Content-Security-Policy', CSP);
+    if (req.headers['x-forwarded-proto'] === 'https') res.setHeader('Strict-Transport-Security', 'max-age=15552000');
+    let url;
+    try { url = new URL(req.url, 'http://localhost'); } catch { res.writeHead(400); return res.end(); }
     if (!allowed(req)) {
       res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Pharmacy", charset="UTF-8"', 'Content-Type': 'text/plain; charset=utf-8' });
       return res.end('كلمة المرور مطلوبة');
@@ -64,6 +81,7 @@ export function createApp(db = openDb(), aiOpts = {}) {
       if (url.pathname.startsWith('/api/')) {
         const found = router.match(req.method, url.pathname);
         if (!found) throw new HttpError(404, 'المسار غير موجود');
+        if (req.method !== 'GET' && !sameOrigin(req)) throw new HttpError(403, 'الطلب مرفوض: مصدره خارج البرنامج');
         const user = auth.authorize(req, req.method, url.pathname);
         let result = await requestContext.run({ user }, () => found.handler({ req, res, params: found.params, query: url.searchParams }));
         // من لا يملك صلاحية رؤية الكلفة لا تصله في شاشات المواد والبيع وكشف الفواتير. شاشات المشتريات لها صلاحيتها.
@@ -91,6 +109,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { server } = createApp();
   server.listen(port, '0.0.0.0', () => {
     console.log(`نظام الصيدلية يعمل على http://localhost:${port}`);
+    if (process.env.REPLIT_DEPLOYMENT && !process.env.DB_PATH) console.log('تحذير مهم: هذا نشر على Replit وقاعدة البيانات ملف على القرص. ملفات النشر تُمسح مع كل نشر جديد فتضيع البيانات. راجع README.');
     if (!process.env.APP_PASSWORD) console.log('تنبيه: البرنامج بلا كلمة مرور. أضف APP_PASSWORD في Secrets قبل إدخال بيانات حقيقية.');
   });
 }

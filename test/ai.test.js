@@ -419,7 +419,13 @@ test('نقاط الولاء: كسب، استبدال بخصم، وإلغاء م�
     assert.equal(await points(), 12);
     await call('POST', `/api/patients/${pt.id}/points`, { points: 5, note: 'هدية' });
     assert.equal(await points(), 17);
-    assert.ok(s1.id);
+    // إرجاع نصف الفاتورة الأولى يسحب نصف نقاطها، وحذف المرتجع يعيدها.
+    const s1Line = db.prepare('SELECT id FROM document_lines WHERE document_id = ?').get(s1.id);
+    const ret = await call('POST', '/api/sale-returns', { source_id: s1.id, lines: [{ source_line_id: s1Line.id, qty: '1' }] });
+    assert.equal(ret.status, 200);
+    assert.equal(await points(), 17 - 6);
+    await call('DELETE', `/api/documents/${ret.body.id}`);
+    assert.equal(await points(), 17);
   } finally { await close(); }
 });
 

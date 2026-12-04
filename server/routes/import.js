@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite';
 // استيراد بيانات Smart Pharmacy من داخل البرنامج: يُرفع ملف النسخة الاحتياطية (.dmp) من المتصفح مباشرة إلى الخادم.
 // الملف لا يُحفظ على القرص ولا يُرفع إلى GitHub. كلمات المرور ومفتاح الفوترة داخله لا تُنقل.
 import { readFileSync, unlinkSync } from 'node:fs';
@@ -87,6 +88,9 @@ export function registerImport(router, db) {
   router.get('/api/backup', ({ res }) => {
     const file = join(tmpdir(), `pharmacy-backup-${randomBytes(6).toString('hex')}.db`);
     db.exec(`VACUUM INTO '${file}'`);
+    // النسخة لا تحمل جلسات الدخول المفتوحة، فمن يحصل عليها لا يدخل بها.
+    const copy = new DatabaseSync(file);
+    try { copy.exec('PRAGMA secure_delete = ON; DELETE FROM sessions; VACUUM'); } finally { copy.close(); }
     const data = readFileSync(file);
     unlinkSync(file);
     audit(db, { entity: 'backup', action: 'download', after: { bytes: data.length } });

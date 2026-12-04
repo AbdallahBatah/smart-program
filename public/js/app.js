@@ -14,7 +14,7 @@ import { accountsPage } from './pages/accounts.js';
 import { insurancePage } from './pages/insurance.js';
 import { accountingPage } from './pages/accounting.js';
 import { icon, autoIcons, NAV_ICONS } from './icons.js';
-import { session, can, loadSession, loginScreen } from './auth-ui.js';
+import { session, can, loadSession, loginScreen, setupScreen } from './auth-ui.js';
 import { initOffline, offlineState, queueList, retryEntry, discardEntry, syncNow } from './offline.js';
 import { printDocument } from './print.js';
 import { money, formatDate, confirmDialog } from './ui.js';
@@ -181,6 +181,11 @@ document.getElementById('sync-btn').addEventListener('click', openQueue);
 async function boot() {
   try {
     await loadSession();
+    if (session.setup_required) return setupScreen();
+    if (session.ephemeral_storage) {
+      document.body.prepend(h('div', { style: 'background:#b42318;color:#fff;padding:10px 14px;font-weight:700;text-align:center' },
+        'تحذير: هذه نسخة منشورة على Replit وبياناتها تُمسح مع كل نشر جديد. لا تُدخل بيانات حقيقية هنا قبل نقل قاعدة البيانات إلى تخزين دائم.'));
+    }
     if (session.has_users && !session.user) {
       // الإعدادات العامة (الاسم والشعار) لا تُحمَّل قبل الدخول.
       return loginScreen();

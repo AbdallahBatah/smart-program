@@ -104,6 +104,7 @@ export function openDb(path = process.env.DB_PATH || join(here, '..', 'data', 'p
   if (version() < 12) runScript(db, readFileSync(join(here, 'migrations', '012-user-limits.sql'), 'utf8'), 12);
   if (version() < 13) runScript(db, readFileSync(join(here, 'migrations', '013-loyalty.sql'), 'utf8'), 13);
   if (version() < 14) runScript(db, readFileSync(join(here, 'migrations', '014-offline.sql'), 'utf8'), 14);
+  if (version() < 15) runScript(db, readFileSync(join(here, 'migrations', '015-session-hash.sql'), 'utf8'), 15);
   return db;
 }
 

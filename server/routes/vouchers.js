@@ -134,6 +134,16 @@ export function registerVouchers(router, db) {
         notes: String(body.notes ?? '').trim() || null, user_name: body.user_name, lines,
       });
       db.prepare('INSERT INTO document_payments (document_id, method, amount_fils) VALUES (?, ?, ?)').run(docId, method, total);
+      // نقاط الولاء التي كُسبت على الفاتورة تُسحب بنسبة ما أُرجع منها. حذف المرتجع يعيدها.
+      if (source && source.total_fils > 0) {
+        const earned = db.prepare('SELECT patient_id, SUM(points) AS p FROM loyalty_moves WHERE document_id = ? AND points > 0').get(source.id);
+        if (earned?.p > 0) {
+          const { taken } = db.prepare(`SELECT COALESCE(-SUM(m.points), 0) AS taken FROM loyalty_moves m JOIN documents d ON d.id = m.document_id
+            WHERE d.source_document_id = ? AND d.type = 'sale_return' AND m.points < 0`).get(source.id);
+          const back = Math.min(earned.p - taken, Math.round((earned.p * total) / source.total_fils));
+          if (back > 0) db.prepare('INSERT INTO loyalty_moves (patient_id, document_id, points, note) VALUES (?, ?, ?, ?)').run(earned.patient_id, docId, -back, `مرتجع من ${source.number}`);
+        }
+      }
       return docId;
     });
     return loadDocument(db, id);

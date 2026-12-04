@@ -37,6 +37,34 @@ export function loginScreen() {
   username.focus();
 }
 
+// أول تشغيل على الخادم: لا يفتح البرنامج قبل إنشاء حساب المدير.
+export function setupScreen() {
+  const username = h('input', { type: 'text', class: 'ltr', autocomplete: 'username', placeholder: 'اسم الدخول بالإنجليزية، مثال: admin' });
+  const name = h('input', { type: 'text', placeholder: 'الاسم الظاهر على الفواتير' });
+  const password = h('input', { type: 'password', class: 'ltr', autocomplete: 'new-password', placeholder: 'كلمة المرور، 6 خانات على الأقل' });
+  const code = h('input', { type: 'password', class: 'ltr', autocomplete: 'off', placeholder: 'رمز الإعداد (SETUP_CODE)' });
+  const error = h('p', { class: 'ai-error', hidden: true });
+  const submit = async (e) => {
+    e.preventDefault();
+    try {
+      await api.post('/api/setup', { username: username.value, name: name.value, password: password.value, setup_code: code.value });
+      location.reload();
+    } catch (err) {
+      error.hidden = false;
+      error.textContent = err.message;
+    }
+  };
+  document.body.replaceChildren(h('div', { class: 'login' },
+    h('form', { class: 'login-card', onsubmit: submit },
+      h('div', { class: 'login-mark' }, '+'),
+      h('h1', {}, 'إعداد البرنامج'),
+      h('p', { class: 'muted' }, 'أنشئ حساب المدير. بعدها يصبح الدخول إلزامياً، ومن حسابك تضيف باقي المستخدمين.'),
+      h('label', {}, 'اسم الدخول', username), h('label', {}, 'الاسم', name), h('label', {}, 'كلمة المرور', password),
+      session.setup_code_required ? h('label', {}, 'رمز الإعداد', code) : null, error,
+      h('button', { class: 'btn primary', type: 'submit' }, 'إنشاء حساب المدير'))));
+  username.focus();
+}
+
 // بطاقة المستخدمين: إنشاء أول مدير، ثم إضافة وتعديل المستخدمين وصلاحياتهم.
 export function usersCard() {
   const box = h('div', {});

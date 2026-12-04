@@ -45,7 +45,7 @@ export function createRouter() {
         const m = r.regex.exec(path);
         if (m) {
           const params = {};
-          r.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1])));
+          try { r.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1]))); } catch { throw new HttpError(400, 'الرابط غير صحيح'); }
           return { handler: r.handler, params };
         }
       }
@@ -86,7 +86,10 @@ export function sendJson(res, status, body) {
 
 // يخدم الملفات الثابتة من مجلد واحد فقط ويمنع الخروج منه.
 export function serveStatic(res, root, urlPath) {
-  const rel = normalize(decodeURIComponent(urlPath)).replace(/^([/\\])+/, '');
+  let decoded;
+  try { decoded = decodeURIComponent(urlPath); } catch { return false; }
+  if (decoded.includes('\0')) return false;
+  const rel = normalize(decoded).replace(/^([/\\])+/, '');
   let file = join(root, rel || 'index.html');
   if (file !== root && !file.startsWith(root + sep)) return false;
   let stat;
