@@ -49,11 +49,14 @@ test('تعريف مادة: كود تلقائي، باركودات متعددة،
   await close();
 });
 
-test('الحقول الإلزامية: المورد وبيانات التجزئة وسعر البيع', async () => {
+test('الحقول الإلزامية: بيانات التجزئة وسعر البيع، والمورد اختياري', async () => {
   const { call, close } = await start();
   await call('POST', '/api/suppliers', { name: 'مورد' });
 
-  assert.equal((await call('POST', '/api/items', baseItem({ supplier_id: null }))).body.field, 'supplier_id');
+  // المورد اختياري: كثير من مواد البرنامج القديم بلا مورد.
+  const noSupplier = await call('POST', '/api/items', baseItem({ supplier_id: null }));
+  assert.equal(noSupplier.status, 200);
+  assert.equal((await call('GET', '/api/items')).body.rows[0].supplier_name, null);
   assert.equal((await call('POST', '/api/items', baseItem({ sale_fils: 0 }))).body.field, 'sale_fils');
   assert.equal((await call('POST', '/api/items', baseItem({ pills_per_strip: '' }))).body.field, 'pills_per_strip');
   assert.equal((await call('POST', '/api/items', baseItem({ pill_fils: null }))).body.field, 'pill_fils');
@@ -91,16 +94,23 @@ test('الحذف والتعديل: حماية المادة ذات الرصيد �
 
   const loaded = (await call('GET', `/api/items/${item.id}`)).body;
   assert.equal(loaded.stock_boxes, 1.5);
+  assert.equal(loaded.stock_text, '1.015'); // علبة و15 وحدة بطريقة البرنامج القديم
 
   assert.equal((await call('DELETE', `/api/items/${item.id}`)).status, 400);
+  // 30 وحدة لا تتحول إلى 20 مع وجود رصيد، لكنها تتحول إلى مضاعفها (3 أشرطة × 20) وتُضرب الأرصدة.
   const repack = await call('PUT', `/api/items/${item.id}`, baseItem({ pills_per_strip: 20 }));
   assert.equal(repack.status, 400);
+  const doubled = await call('PUT', `/api/items/${item.id}`, baseItem({ strips_per_box: 3, pills_per_strip: 20, strip_fils: 1750 }));
+  assert.equal(doubled.status, 200);
+  assert.equal(doubled.body.qty_base, 90);
+  assert.equal(doubled.body.stock_boxes, 1.5);
+  await call('PUT', `/api/items/${item.id}`, baseItem({ strips_per_box: 3, pills_per_strip: 20, strip_fils: 1750 }));
 
-  const priced = await call('PUT', `/api/items/${item.id}`, baseItem({ sale_fils: 5500 }));
+  const priced = await call('PUT', `/api/items/${item.id}`, baseItem({ strips_per_box: 3, pills_per_strip: 20, strip_fils: 1750, sale_fils: 5500 }));
   assert.equal(priced.body.sale_fils, 5500);
 
   const log = db.prepare("SELECT action FROM audit_log WHERE entity = 'items' ORDER BY id").all();
-  assert.deepEqual(log.map((l) => l.action), ['create', 'update']);
+  assert.deepEqual(log.map((l) => l.action), ['create', 'update', 'update', 'update']);
 
   assert.equal((await call('DELETE', '/api/suppliers/1')).status, 400);
   await close();

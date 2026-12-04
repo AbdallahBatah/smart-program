@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
     "test": "node --disable-warning=ExperimentalWarning --test",
-    "seed:demo": "node --disable-warning=ExperimentalWarning scripts/seed-demo.js"
+    "seed:demo": "node --disable-warning=ExperimentalWarning scripts/seed-demo.js",
+    "import:items": "node --disable-warning=ExperimentalWarning scripts/import-items.js"
   }
 }

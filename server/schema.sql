@@ -48,7 +48,7 @@ CREATE TABLE items (
   scientific_id    INTEGER REFERENCES scientific_names(id),
   category_id      INTEGER REFERENCES categories(id),
   shelf_id         INTEGER REFERENCES shelves(id),
-  supplier_id      INTEGER NOT NULL REFERENCES suppliers(id),
+  supplier_id      INTEGER REFERENCES suppliers(id),
   tax_id           INTEGER NOT NULL REFERENCES tax_rates(id),
   cost_fils        INTEGER NOT NULL DEFAULT 0,    -- آخر تكلفة للعلبة قبل الضريبة
   sale_fils        INTEGER NOT NULL,              -- سعر بيع العلبة شامل الضريبة
@@ -70,7 +70,9 @@ CREATE TABLE items (
   usage_notes      TEXT,
   notes            TEXT,
   created_at       TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at       TEXT NOT NULL DEFAULT (datetime('now'))
+  updated_at       TEXT NOT NULL DEFAULT (datetime('now')),
+  -- 1 = منقولة من البرنامج القديم ووحدة التجزئة غير محددة (شريط أو حبة)
+  retail_unit_unknown INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX idx_items_name ON items(name COLLATE NOCASE);
 CREATE INDEX idx_items_scientific ON items(scientific_id);

@@ -10,7 +10,7 @@ const LIST_SQL = `
          st.nearest_expiry,
          (SELECT barcode FROM item_barcodes b WHERE b.item_id = i.id ORDER BY b.id LIMIT 1) AS barcode
   FROM items i
-  JOIN suppliers s ON s.id = i.supplier_id
+  LEFT JOIN suppliers s ON s.id = i.supplier_id
   JOIN tax_rates t ON t.id = i.tax_id
   LEFT JOIN scientific_names sn ON sn.id = i.scientific_id
   LEFT JOIN categories c ON c.id = i.category_id
@@ -22,10 +22,17 @@ const LIST_SQL = `
   ) st ON st.item_id = i.id
 `;
 
+// يعرض الكمية بطريقة البرنامج القديم: الجزء الصحيح علب والكسر بالألف وحدات تجزئة (2.003 = علبتان و3 وحدات).
+export function stockText(qtyBase, perBox) {
+  const whole = Math.floor(qtyBase / perBox);
+  const units = qtyBase - whole * perBox;
+  return units ? (whole + units / 1000).toFixed(3) : String(whole);
+}
+
 // الرصيد بالعلب من الكمية بالوحدة الأساسية.
 function withStock(row) {
   const perBox = Math.max(1, row.strips_per_box) * Math.max(1, row.pills_per_strip);
-  return { ...row, stock_boxes: row.qty_base / perBox };
+  return { ...row, stock_boxes: row.qty_base / perBox, stock_text: stockText(row.qty_base, perBox) };
 }
 
 function optionalId(db, table, value, label) {
@@ -68,7 +75,6 @@ function parseItem(db, body) {
   if (name.length > 200) throw bad('اسم المادة طويل جداً', 'name');
 
   const supplier_id = optionalId(db, 'suppliers', body.supplier_id, 'المورد');
-  if (!supplier_id) throw bad('اختر المورد أو الوكيل', 'supplier_id');
   const tax_id = optionalId(db, 'tax_rates', body.tax_id, 'فئة الضريبة');
   if (!tax_id) throw bad('اختر فئة الضريبة', 'tax_id');
 
@@ -185,9 +191,10 @@ function loadItem(db, id) {
   return {
     ...item,
     barcodes: db.prepare('SELECT barcode FROM item_barcodes WHERE item_id = ? ORDER BY id').all(id).map((b) => b.barcode),
-    lots: lots.map((l) => ({ ...l, qty_boxes: l.qty_base / perBox })),
+    lots: lots.map((l) => ({ ...l, qty_boxes: l.qty_base / perBox, qty_text: stockText(l.qty_base, perBox) })),
     qty_base,
     stock_boxes: qty_base / perBox,
+    stock_text: stockText(qty_base, perBox),
     alternatives: alternatives(db, item),
   };
 }
@@ -278,15 +285,26 @@ export function registerItems(router, db) {
     if (!before) throw notFound('المادة غير موجودة');
     const { item, barcodes } = parseItem(db, await readJson(req));
 
-    // تغيير التعبئة مع وجود رصيد يفسد الكميات المخزنة بالحبة.
+    // الكميات مخزنة بأصغر وحدة. تغيير التعبئة مع وجود رصيد مسموح فقط إذا بقي عدد الوحدات في العلبة
+    // كما هو أو تضاعف (مثل 3 وحدات تصبح 3 أشرطة × 10 حبات)، فتُضرب الأرصدة بنفس المعامل.
     const packagingChanged = item.strips_per_box !== before.strips_per_box || item.pills_per_strip !== before.pills_per_strip;
-    if (packagingChanged) {
-      const { q } = db.prepare('SELECT COALESCE(SUM(qty_base), 0) AS q FROM lots WHERE item_id = ?').get(id);
-      if (q !== 0) throw bad('لا يمكن تغيير عدد الأشرطة أو الحبات والمادة لها رصيد. صفّر الرصيد أولاً.', 'strips_per_box');
+    const oldPerBox = before.strips_per_box * before.pills_per_strip;
+    const newPerBox = item.strips_per_box * item.pills_per_strip;
+    let scale = 1;
+    if (packagingChanged && newPerBox !== oldPerBox) {
+      const { n } = db.prepare('SELECT COUNT(*) AS n FROM lots WHERE item_id = ? AND qty_base != 0').get(id);
+      if (n > 0) {
+        if (newPerBox % oldPerBox !== 0) {
+          throw bad(`المادة لها رصيد محسوب على ${oldPerBox} وحدة في العلبة. العدد الجديد يجب أن يكون من مضاعفاته، أو صفّر الرصيد أولاً.`, 'strips_per_box');
+        }
+        scale = newPerBox / oldPerBox;
+      }
     }
 
     tx(db, () => {
       assertBarcodesFree(db, barcodes, id);
+      if (scale !== 1) db.prepare('UPDATE lots SET qty_base = qty_base * ? WHERE item_id = ?').run(scale, id);
+      if (packagingChanged) db.prepare('UPDATE items SET retail_unit_unknown = 0 WHERE id = ?').run(id);
       db.prepare(`UPDATE items SET ${COLUMNS.map((c) => `${c} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`).run(
         ...COLUMNS.map((c) => item[c]), id
       );

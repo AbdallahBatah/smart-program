@@ -1,5 +1,5 @@
 import { api, lookups, refreshLookups } from '../api.js';
-import { h, money, qty, formatDate, toast, confirmDialog, promptDialog, debounce } from '../ui.js';
+import { h, money, formatDate, toast, confirmDialog, promptDialog, debounce } from '../ui.js';
 import { toFils, fromFils, suggestSalePrice, suggestRetailPrices, marginPct } from '../pricing.js';
 
 const root = () => document.getElementById('drawer-root');
@@ -217,7 +217,7 @@ export async function openItemCard(itemId, { onSaved } = {}) {
       h('tr', { class: a.excluded ? 'excluded' : '' },
         h('td', { class: 'ltr' }, a.name),
         h('td', { class: 'end num' }, money(a.sale_fils)),
-        h('td', { class: 'end num' }, qty(a.stock_boxes)),
+        h('td', { class: 'end num' }, a.stock_text),
         h('td', {}, h('span', { class: `tag ${a.source === 'manual' ? 'info' : 'ok'}` }, a.source === 'manual' ? 'يدوي' : 'نفس الاسم العلمي')),
         h('td', { class: 'end' },
           a.source === 'manual'
@@ -256,7 +256,7 @@ export async function openItemCard(itemId, { onSaved } = {}) {
         field('اسم المادة', name, { width: 'w8', required: true, name: 'name' }),
         field('الضريبة', tax, { required: true, name: 'tax_id' }),
         field('الاسم العلمي', scientific.el, { width: 'w6', name: 'scientific_id', hint: 'تظهر البدائل تلقائياً للمواد بنفس الاسم العلمي' }),
-        field('المورد أو الوكيل', supplier.el, { width: 'w6', required: true, name: 'supplier_id' }),
+        field('المورد أو الوكيل', supplier.el, { width: 'w6', name: 'supplier_id' }),
         field('التصنيف', category, { width: 'w6', name: 'category_id' }),
         field('موقع الرف', shelf, { width: 'w6', name: 'shelf_id' }))),
 
@@ -271,7 +271,10 @@ export async function openItemCard(itemId, { onSaved } = {}) {
         field('أشرطة في العلبة', strips, { width: 'w3', required: true, name: 'strips_per_box', hint: '1 إذا لا تُباع بالشريط' }),
         field('حبات في الشريط', pills, { width: 'w3', required: true, name: 'pills_per_strip', hint: '1 إذا لا تُباع بالحبة' }),
         field('سعر الشريط', stripPrice, { width: 'w3', name: 'strip_fils' }),
-        field('سعر الحبة', pillPrice, { width: 'w3', name: 'pill_fils' }))),
+        field('سعر الحبة', pillPrice, { width: 'w3', name: 'pill_fils' })),
+      item?.retail_unit_unknown
+        ? h('div', { class: 'price-note warn' }, `منقولة من البرنامج القديم: العلبة ${item.pills_per_strip} وحدة تجزئة، ونوع الوحدة (شريط أو حبة) غير محدد وسعرها محسوب من سعر العلبة. عدّل الأعداد والأسعار عند معرفتها.`)
+        : h('div', { class: 'price-note muted' }, 'الكمية 0.001 تعني وحدة تجزئة واحدة، و2.003 تعني علبتين و3 وحدات.')),
 
     h('section', { class: 'card', dataset: { field: 'barcodes' } }, h('h3', {}, 'الباركودات'),
       isNew ? null : h('div', { class: 'muted' }, 'الكود الداخلي: ', h('b', { class: 'num' }, item.code)),
@@ -300,13 +303,13 @@ export async function openItemCard(itemId, { onSaved } = {}) {
         field('طريقة الاستخدام', usage, { width: 'w12' }),
         field('ملاحظات داخلية', notes, { width: 'w12' }))),
 
-    isNew ? null : h('section', { class: 'card' }, h('h3', {}, `التشغيلات والرصيد: ${qty(item.stock_boxes)} علبة`),
+    isNew ? null : h('section', { class: 'card' }, h('h3', {}, 'التشغيلات والرصيد: ', h('span', { class: 'num' }, item.stock_text)),
       item.lots.length
         ? h('table', { class: 'mini' },
             h('thead', {}, h('tr', {}, h('th', {}, 'الانتهاء'), h('th', { class: 'end' }, 'الكمية'), h('th', { class: 'end' }, 'التكلفة'), h('th', { class: 'end' }, 'سعر البيع'))),
             h('tbody', {}, ...item.lots.map((l) => h('tr', {},
               h('td', { class: 'num' }, formatDate(l.expiry)),
-              h('td', { class: 'end num' }, qty(l.qty_boxes)),
+              h('td', { class: 'end num' }, l.qty_text),
               h('td', { class: 'end num' }, money(l.cost_fils)),
               h('td', { class: 'end num' }, money(l.sale_fils))))))
         : h('div', { class: 'muted' }, 'لا رصيد لهذه المادة. يدخل الرصيد من فاتورة المشتريات أو سند الإدخال.')),

@@ -19,7 +19,7 @@ const script = modules
 if (/^\s*import\s/m.test(script)) throw new Error('بقيت جملة import بعد الدمج');
 
 const banner = `
-  <div class="demo-bar">نسخة تجريبية ببيانات تجريبية. ما تدخله يُحفظ في متصفحك فقط.
+  <div class="demo-bar">نسخة تجريبية للمعاينة. ما تدخله يُحفظ في متصفحك فقط ولا يصل إلى البرنامج الفعلي.
     <button class="btn small" id="demo-reset" type="button">إعادة البيانات الأصلية</button></div>`;
 const bannerCss = `
 .demo-bar { background: var(--amber-soft); color: var(--amber); border-bottom: 1px solid #ecd9a8; padding: 6px 16px;
@@ -29,7 +29,7 @@ const bannerJs = `
 document.getElementById('demo-reset').addEventListener('click', async () => {
   const ok = await confirmDialog({ title: 'إعادة البيانات الأصلية', message: 'ستُحذف كل تعديلاتك في النسخة التجريبية.', confirmLabel: 'إعادة البيانات', danger: true });
   if (!ok) return;
-  resetDemo();
+  await resetDemo();
   await refreshLookups();
   showPharmacyName();
   render();

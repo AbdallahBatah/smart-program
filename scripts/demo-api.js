@@ -9,7 +9,7 @@ export class ApiError extends Error {
   }
 }
 
-const STORE_KEY = 'pharmacy-demo-v1';
+const STORE_KEY = 'pharmacy-demo-v2';
 const fail = (message, field = null) => { throw new ApiError(message, field); };
 
 function seed() {
@@ -63,12 +63,63 @@ function seed() {
   return db;
 }
 
-let db;
-try {
-  db = JSON.parse(localStorage.getItem(STORE_KEY)) || seed();
-} catch {
-  db = seed();
+// إن وُجد ملف items.json بجانب الصفحة (كشف مواد محوَّل) تُبنى البيانات منه بدل العيّنة.
+async function seedFromFile() {
+  let rows;
+  try {
+    const res = await fetch('items.json');
+    if (!res.ok) return null;
+    rows = await res.json();
+  } catch {
+    return null;
+  }
+  const data = seed();
+  Object.assign(data, { categories: [], shelves: [], scientific_names: [], suppliers: [], items: [], lots: [], alternatives: [] });
+  const cache = new Map();
+  const idOf = (table, name) => {
+    if (!name) return null;
+    const key = table + ':' + name;
+    if (!cache.has(key)) {
+      const row = { id: data.nextId++, name };
+      if (table === 'suppliers') Object.assign(row, { phone: null, notes: null, is_active: 1 });
+      data[table].push(row);
+      cache.set(key, row.id);
+    }
+    return cache.get(key);
+  };
+  for (const r of rows) {
+    let tax = data.taxes.find((t) => t.rate_pct === r.tax_pct);
+    if (!tax) {
+      tax = { id: data.nextId++, name: `ضريبة ${r.tax_pct}%`, rate_pct: r.tax_pct, margin_pct: 0, price_method: 'none' };
+      data.taxes.push(tax);
+    }
+    const id = data.nextId++;
+    data.items.push({
+      id, code: r.code, name: r.name, scientific_id: null, category_id: idOf('categories', r.category), shelf_id: idOf('shelves', r.shelf),
+      supplier_id: idOf('suppliers', r.supplier), tax_id: tax.id, cost_fils: r.cost_fils, sale_fils: r.sale_fils,
+      strips_per_box: 1, pills_per_strip: r.per_box, strip_fils: null, pill_fils: r.unit_fils, reorder_level: r.reorder_level,
+      has_expiry: r.expiry ? 1 : 0, is_discountable: 1, is_controlled: 0, is_service: 0, is_active: 1, commission_pct: 0, points: 0,
+      offer_fils: null, offer_from: null, offer_to: null, usage_notes: null, notes: null, barcodes: [],
+      retail_unit_unknown: r.per_box > 1 ? 1 : 0,
+    });
+    if (r.qty_base > 0) data.lots.push({ id: data.nextId++, item_id: id, expiry: r.expiry, cost_fils: r.cost_fils, sale_fils: r.sale_fils, qty_base: r.qty_base });
+  }
+  data.taxes.sort((a, b) => a.rate_pct - b.rate_pct);
+  return data;
 }
+
+let db = null;
+async function freshData() {
+  return (await seedFromFile()) || seed();
+}
+const ready = (async () => {
+  try {
+    db = JSON.parse(localStorage.getItem(STORE_KEY));
+  } catch {
+    db = null;
+  }
+  if (!db) db = await freshData();
+})();
 function persist() {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(db));
@@ -86,14 +137,34 @@ const SIMPLE = {
 const byName = (a, b) => a.name.localeCompare(b.name, 'ar');
 const nameOf = (table, id) => db[table].find((r) => r.id === id)?.name ?? null;
 const perBox = (i) => Math.max(1, i.strips_per_box) * Math.max(1, i.pills_per_strip);
+const stockText = (qtyBase, n) => {
+  const whole = Math.floor(qtyBase / n);
+  const units = qtyBase - whole * n;
+  return units ? (whole + units / 1000).toFixed(3) : String(whole);
+};
+// فهارس للبحث السريع في آلاف المواد.
+const indexOf = (rows) => new Map(rows.map((r) => [r.id, r]));
 
-function listRow(i) {
-  const lots = db.lots.filter((l) => l.item_id === i.id && l.qty_base > 0);
+function context() {
+  const lotsByItem = new Map();
+  for (const l of db.lots) {
+    if (l.qty_base <= 0) continue;
+    if (!lotsByItem.has(l.item_id)) lotsByItem.set(l.item_id, []);
+    lotsByItem.get(l.item_id).push(l);
+  }
+  return {
+    lotsByItem, sci: indexOf(db.scientific_names), cat: indexOf(db.categories), shelf: indexOf(db.shelves),
+    sup: indexOf(db.suppliers), tax: indexOf(db.taxes),
+  };
+}
+
+function listRow(i, ctx = context()) {
+  const lots = ctx.lotsByItem.get(i.id) || [];
   const qty_base = lots.reduce((s, l) => s + l.qty_base, 0);
   return {
-    ...i, scientific_name: nameOf('scientific_names', i.scientific_id), category_name: nameOf('categories', i.category_id),
-    shelf_name: nameOf('shelves', i.shelf_id), supplier_name: nameOf('suppliers', i.supplier_id),
-    tax_pct: db.taxes.find((t) => t.id === i.tax_id).rate_pct, qty_base, stock_boxes: qty_base / perBox(i),
+    ...i, scientific_name: ctx.sci.get(i.scientific_id)?.name ?? null, category_name: ctx.cat.get(i.category_id)?.name ?? null,
+    shelf_name: ctx.shelf.get(i.shelf_id)?.name ?? null, supplier_name: ctx.sup.get(i.supplier_id)?.name ?? null,
+    tax_pct: ctx.tax.get(i.tax_id).rate_pct, qty_base, stock_boxes: qty_base / perBox(i), stock_text: stockText(qty_base, perBox(i)),
     nearest_expiry: lots.map((l) => l.expiry).filter(Boolean).sort()[0] ?? null, barcode: i.barcodes[0] ?? null,
   };
 }
@@ -103,24 +174,24 @@ function alternativesOf(item) {
     .map((a) => ({ other: a.item_id === item.id ? a.alt_item_id : a.item_id, kind: a.kind }));
   const included = new Set(manual.filter((m) => m.kind === 'include').map((m) => m.other));
   const excluded = new Set(manual.filter((m) => m.kind === 'exclude').map((m) => m.other));
+  const ctx = context();
   return db.items
     .filter((i) => i.id !== item.id && (included.has(i.id) || (item.scientific_id && i.scientific_id === item.scientific_id)))
     .sort(byName)
-    .map((i) => ({ ...listRow(i), source: included.has(i.id) ? 'manual' : 'auto', excluded: excluded.has(i.id) && !included.has(i.id) }));
+    .map((i) => ({ ...listRow(i, ctx), source: included.has(i.id) ? 'manual' : 'auto', excluded: excluded.has(i.id) && !included.has(i.id) }));
 }
 
 function fullItem(id) {
   const item = db.items.find((i) => i.id === id) || fail('المادة غير موجودة');
   const lots = db.lots.filter((l) => l.item_id === id && l.qty_base > 0).sort((a, b) => (a.expiry || '9').localeCompare(b.expiry || '9'));
   const row = listRow(item);
-  return { ...row, lots: lots.map((l) => ({ ...l, qty_boxes: l.qty_base / perBox(item) })), alternatives: alternativesOf(item) };
+  return { ...row, lots: lots.map((l) => ({ ...l, qty_boxes: l.qty_base / perBox(item), qty_text: stockText(l.qty_base, perBox(item)) })), alternatives: alternativesOf(item) };
 }
 
 function parseItem(body, existingId = null) {
   const name = String(body.name ?? '').trim();
   if (!name) fail('اكتب اسم المادة', 'name');
   const supplier_id = Number(body.supplier_id) || null;
-  if (!supplier_id) fail('اختر المورد أو الوكيل', 'supplier_id');
   const count = (v, label, field) => {
     const n = Number(v);
     if (v === '' || !Number.isInteger(n) || n < 1) fail(`اكتب ${label} (1 أو أكثر)`, field);
@@ -199,7 +270,8 @@ function handle(method, path, body = {}) {
 
   if (head === 'items') {
     if (second === 'summary') {
-      const rows = db.items.map(listRow);
+      const ctx = context();
+      const rows = db.items.map((i) => listRow(i, ctx));
       return {
         total: rows.length, active: rows.filter((r) => r.is_active).length,
         out_of_stock: rows.filter((r) => r.is_active && !r.is_service && r.qty_base <= 0).length,
@@ -212,7 +284,8 @@ function handle(method, path, body = {}) {
       const stock = url.searchParams.get('stock');
       const cat = Number(url.searchParams.get('category_id'));
       const sup = Number(url.searchParams.get('supplier_id'));
-      let rows = db.items.map(listRow).filter((r) =>
+      const ctx = context();
+      let rows = db.items.map((i) => listRow(i, ctx)).filter((r) =>
         (!q || r.name.toLowerCase().includes(q) || (r.scientific_name || '').toLowerCase().includes(q) || r.code.startsWith(q) || r.barcodes.some((b) => b.toLowerCase().startsWith(q))) &&
         (status === 'all' || (status === 'active' ? r.is_active : !r.is_active)) &&
         (!cat || r.category_id === cat) && (!sup || r.supplier_id === sup) &&
@@ -245,9 +318,13 @@ function handle(method, path, body = {}) {
       return { ok: true };
     }
     const next = parseItem(body, id);
-    if ((next.strips_per_box !== item.strips_per_box || next.pills_per_strip !== item.pills_per_strip) && db.lots.some((l) => l.item_id === id && l.qty_base)) {
-      fail('لا يمكن تغيير عدد الأشرطة أو الحبات والمادة لها رصيد. صفّر الرصيد أولاً.', 'strips_per_box');
+    const oldN = perBox(item);
+    const newN = perBox(next);
+    if (newN !== oldN && db.lots.some((l) => l.item_id === id && l.qty_base)) {
+      if (newN % oldN !== 0) fail(`المادة لها رصيد محسوب على ${oldN} وحدة في العلبة. العدد الجديد يجب أن يكون من مضاعفاته، أو صفّر الرصيد أولاً.`, 'strips_per_box');
+      for (const l of db.lots) if (l.item_id === id) l.qty_base *= newN / oldN;
     }
+    if (next.strips_per_box !== item.strips_per_box || next.pills_per_strip !== item.pills_per_strip) item.retail_unit_unknown = 0;
     Object.assign(item, next);
     return fullItem(id);
   }
@@ -255,6 +332,7 @@ function handle(method, path, body = {}) {
 }
 
 async function request(method, path, body) {
+  await ready;
   const result = handle(method, path, body);
   if (method !== 'GET') persist();
   return JSON.parse(JSON.stringify(result));
@@ -274,7 +352,7 @@ export async function refreshLookups() {
   return lookups;
 }
 
-export function resetDemo() {
-  db = seed();
+export async function resetDemo() {
+  db = await freshData();
   persist();
 }

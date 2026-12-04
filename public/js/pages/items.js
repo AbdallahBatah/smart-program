@@ -1,5 +1,5 @@
 import { api, lookups } from '../api.js';
-import { h, money, qty, formatDate, toast, debounce } from '../ui.js';
+import { h, money, formatDate, toast, debounce } from '../ui.js';
 import { openItemCard, closeItemCard } from './item-card.js';
 
 const PAGE = 50;
@@ -64,11 +64,11 @@ export async function itemsPage(view) {
           h('div', { class: 'item-name ltr' }, r.name, r.is_controlled ? h('span', { class: 'tag warn', style: 'margin-inline-start:6px' }, 'مراقب') : null),
           h('div', { class: 'item-sub ltr' }, [r.scientific_name, r.category_name, r.shelf_name && `رف ${r.shelf_name}`].filter(Boolean).join('  |  '))),
         h('td', { class: 'num hide-sm' }, r.barcode || r.code),
-        h('td', { class: 'hide-sm' }, r.supplier_name),
+        h('td', { class: 'hide-sm' }, r.supplier_name || h('span', { class: 'muted' }, '—')),
         h('td', { class: 'end num' }, `${r.tax_pct}%`),
         h('td', { class: 'end num hide-sm' }, money(r.cost_fils)),
         h('td', { class: 'end num' }, h('b', {}, money(r.sale_fils))),
-        h('td', { class: 'end num' }, qty(r.stock_boxes)),
+        h('td', { class: 'end num' }, r.stock_text),
         h('td', { class: 'num hide-sm' }, formatDate(r.nearest_expiry)),
         h('td', {}, stockTag(r)));
     }));
