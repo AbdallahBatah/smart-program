@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { h, money, formatDate, toast, debounce, setChildren } from '../ui.js';
+import { h, money, formatDate, toast, debounce, setChildren, promptDialog } from '../ui.js';
 import { printDocument } from '../print.js';
 
 export const PAY_LABEL = { cash: 'نقدي', card: 'بطاقة', cliq: 'CLIQ', wallet: 'محفظة', credit: 'ذمم', split: 'مقسّم', loan: 'إعارة' };
@@ -16,7 +16,7 @@ export async function openDocument(id, { saved = null } = {}) {
     return toast(err.message, 'error');
   }
   const root = document.getElementById('drawer-root');
-  const isSale = doc.type === 'sale';
+  const isSale = doc.type === 'sale' || doc.type === 'sale_return';
   const nav = doc.nav || {};
   const close = () => { document.removeEventListener('keydown', onKey); root.replaceChildren(); };
   const go = (target) => { if (target && target !== doc.id) { document.removeEventListener('keydown', onKey); openDocument(target); } };
@@ -31,6 +31,19 @@ export async function openDocument(id, { saved = null } = {}) {
   };
   const kv = (label, value) => h('div', {}, h('small', {}, label), h('span', {}, value || '—'));
   const row = (label, value, cls = '') => h('div', { class: `row ${cls}` }, h('span', {}, label), h('b', { class: 'num' }, value));
+  // بحث: يفتح مستنداً من النوع نفسه برقم سنده أو برقم فاتورة المورد.
+  async function findByNumber() {
+    const found = await promptDialog({
+      title: `بحث في ${doc.type_label}`, label: 'رقم السند أو رقم فاتورة المورد', saveLabel: 'فتح',
+      save: async (text) => {
+        if (!text) throw new Error('اكتب رقماً للبحث');
+        const res = await api.get(`/api/documents?type=${doc.type}&limit=1&q=${encodeURIComponent(text)}`);
+        if (!res.rows.length) throw new Error(`لا يوجد ${doc.type_label} يطابق «${text}»`);
+        return res.rows[0];
+      },
+    });
+    if (found) go(found.id);
+  }
   const arrow = (label, title, target) => h('button', {
     class: 'btn small', type: 'button', title, 'aria-label': title, disabled: !target || target === doc.id, onclick: () => go(target),
   }, label);
@@ -38,9 +51,14 @@ export async function openDocument(id, { saved = null } = {}) {
   const drawer = h('div', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': doc.type_label },
     h('div', { class: 'drawer-head' },
       h('h2', {}, doc.type_label), h('span', { class: 'code num' }, doc.number),
+      doc.legacy ? h('span', { class: 'tag info', title: 'مستند منقول من البرنامج القديم للعرض فقط' }, 'أرشيف') : null,
       h('div', { class: 'spacer' }),
       h('button', { class: 'btn ghost', onclick: close }, 'إغلاق', h('kbd', {}, 'Esc'))),
     h('div', { class: 'doc-toolbar' },
+      h('button', { class: 'btn small', type: 'button', title: 'فاتورة جديدة من هذا النوع', onclick: () => { close(); location.hash = isSale ? 'sales' : 'purchases'; } }, 'جديد'),
+      h('button', { class: 'btn small', type: 'button', title: 'فتح مستند برقمه', onclick: findByNumber }, 'بحث'),
+      h('button', { class: 'btn small', type: 'button', title: 'كشف الفواتير', onclick: () => { close(); location.hash = 'invoices'; } }, 'القائمة'),
+      h('span', { class: 'sep' }),
       h('div', { class: 'doc-nav', role: 'group', 'aria-label': 'التنقل بين المستندات' },
         arrow('⏮ الأول', 'أول مستند (Home)', nav.first_id),
         arrow('▶ السابق', 'المستند السابق (السهم الأيمن)', nav.prev_id),
@@ -53,7 +71,8 @@ export async function openDocument(id, { saved = null } = {}) {
     h('div', { class: 'drawer-body' },
       saved ? h('div', { class: 'saved-banner', role: 'status' }, h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'), h('div', {}, h('b', {}, saved.title), h('div', {}, saved.text))) : null,
       h('section', { class: 'card' }, h('div', { class: 'kv' },
-        kv('التاريخ', h('span', { class: 'num' }, formatDate(doc.doc_date))),
+        kv('التاريخ', h('span', { class: 'num' }, formatDate(doc.doc_date), doc.doc_time ? ` ${doc.doc_time}` : '')),
+        doc.user_name ? kv('المستخدم', doc.user_name) : null,
         kv(isSale ? 'الحساب' : 'المورد', isSale ? doc.party_name : doc.supplier_name),
         isSale ? null : kv('رقم فاتورة المورد', doc.ref_no && h('span', { class: 'num' }, doc.ref_no)),
         kv('الدفع', PAY_LABEL[doc.pay_mode] || doc.pay_mode),
@@ -126,7 +145,7 @@ export function documentList(container, { types }) {
           showParty ? h('th', { class: 'hide-sm' }, 'فاتورة المورد') : null,
           h('th', {}, 'الدفع'), h('th', { class: 'end hide-sm' }, 'السطور'), h('th', { class: 'end' }, 'النهائي'))),
         h('tbody', {}, ...res.rows.map((r) => h('tr', { tabIndex: 0, onclick: () => openDocument(r.id), onkeydown: (e) => { if (e.key === 'Enter') openDocument(r.id); } },
-          h('td', { class: 'num' }, h('b', {}, r.number)),
+          h('td', { class: 'num' }, h('b', {}, r.number), r.legacy ? h('span', { class: 'tag info', style: 'margin-inline-start:6px' }, 'أرشيف') : null),
           h('td', { class: 'num' }, formatDate(r.doc_date)),
           h('td', {}, r.type_label, r.stock_in_kind === 'loan' ? h('span', { class: 'tag info', style: 'margin-inline-start:6px' }, 'إعارة') : null),
           h('td', {}, r.supplier_name || r.party_name || h('span', { class: 'muted' }, '—')),
@@ -156,6 +175,9 @@ export function documentList(container, { types }) {
 // صفحة كشف الفواتير: كل الأنواع.
 export async function invoicesPage(view) {
   view.append(h('div', { class: 'page-head' }, h('h1', {}, 'كشف الفواتير')));
-  documentList(view, { types: [['sale', 'فاتورة مبيعات'], ['purchase', 'فاتورة مشتريات'], ['stock_in', 'سند إدخال']] });
+  documentList(view, {
+    types: [['sale', 'فاتورة مبيعات'], ['purchase', 'فاتورة مشتريات'], ['stock_in', 'سند إدخال'],
+      ['sale_return', 'مرتجع بيع'], ['purchase_return', 'مرتجع شراء'], ['stock_out', 'سند إخراج']],
+  });
   return () => document.getElementById('drawer-root').replaceChildren();
 }

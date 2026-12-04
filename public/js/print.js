@@ -6,7 +6,7 @@ const UNIT = { strip: 'شريط', pill: 'حبة' };
 
 // يبني ورقة الطباعة: إيصال حراري 80mm أو صفحة A4.
 function paper(doc, format) {
-  const isSale = doc.type === 'sale';
+  const isSale = doc.type === 'sale' || doc.type === 'sale_return';
   const thermal = format === 'thermal';
   const row = (label, value, strong = false) => h('div', { class: `p-row ${strong ? 'strong' : ''}` }, h('span', {}, label), h('span', { class: 'num' }, value));
   return h('div', { class: `paper ${thermal ? 'thermal' : 'a4'}` },

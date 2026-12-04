@@ -47,6 +47,35 @@ function migrateToV2(db) {
   }
 }
 
+// الإصدار 4: أنواع مستندات إضافية (مرتجعات، سند إخراج) وأرشيف البرنامج القديم.
+// قيد CHECK على نوع المستند لا يُعدَّل في SQLite، فيُعاد بناء جدول المستندات مع نسخ بياناته.
+function migrateToV4(db) {
+  const { sql } = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'documents'").get();
+  const createNew = sql
+    .replace(/CREATE TABLE "?documents"?/, 'CREATE TABLE documents_new')
+    .replace(/\s*CHECK \(type IN \([^)]*\)\)/, '')
+    .replace(/\)\s*$/, ", legacy INTEGER NOT NULL DEFAULT 0, doc_time TEXT, legacy_ref TEXT)");
+  db.exec('PRAGMA foreign_keys = OFF');
+  db.exec('BEGIN');
+  try {
+    db.exec(createNew);
+    db.exec('INSERT INTO documents_new SELECT *, 0, NULL, NULL FROM documents');
+    db.exec('DROP TABLE documents');
+    db.exec('ALTER TABLE documents_new RENAME TO documents');
+    db.exec('CREATE INDEX idx_documents_type_date ON documents(type, doc_date)');
+    // منع تكرار رقم فاتورة المورد يسري على فواتير النظام الجديد فقط، لا على الأرشيف.
+    db.exec(`CREATE UNIQUE INDEX idx_documents_supplier_ref ON documents(supplier_id, ref_no)
+             WHERE type = 'purchase' AND ref_no IS NOT NULL AND status = 'posted' AND legacy = 0`);
+    db.exec('PRAGMA user_version = 4');
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
+  }
+}
+
 // يفتح قاعدة البيانات وينشئ الجداول عند أول تشغيل.
 export function openDb(path = process.env.DB_PATH || join(here, '..', 'data', 'pharmacy.db')) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -63,6 +92,7 @@ export function openDb(path = process.env.DB_PATH || join(here, '..', 'data', 'p
   for (const [target, file] of MIGRATIONS) {
     if (version() < target) runScript(db, readFileSync(join(here, 'migrations', file), 'utf8'), target);
   }
+  if (version() < 4) migrateToV4(db);
   return db;
 }
 

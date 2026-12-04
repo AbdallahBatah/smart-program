@@ -3,8 +3,11 @@ import { bad, notFound, intParam, readJson } from '../http.js';
 import { calcPurchase, calcSale, parseSaleQty, formatSaleQty } from '../../public/js/docs-calc.js';
 import { stockText } from './items.js';
 
-const PREFIX = { purchase: 'PUR', stock_in: 'IN', sale: 'SAL' };
-const TYPE_LABEL = { purchase: 'فاتورة مشتريات', stock_in: 'سند إدخال', sale: 'فاتورة مبيعات' };
+export const PREFIX = { purchase: 'PUR', stock_in: 'IN', sale: 'SAL', sale_return: 'RSL', purchase_return: 'RPU', stock_out: 'OUT' };
+export const TYPE_LABEL = {
+  purchase: 'فاتورة مشتريات', stock_in: 'سند إدخال', sale: 'فاتورة مبيعات',
+  sale_return: 'مرتجع بيع', purchase_return: 'مرتجع شراء', stock_out: 'سند إخراج',
+};
 const PAY_METHODS = ['cash', 'card', 'cliq', 'wallet', 'credit'];
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -133,7 +136,7 @@ export function registerDocuments(router, db) {
       // رقم فاتورة المورد لا يتكرر لنفس المورد.
       if (type === 'purchase') {
         const dup = db
-          .prepare("SELECT number FROM documents WHERE type = 'purchase' AND supplier_id = ? AND ref_no = ? AND status = 'posted'")
+          .prepare("SELECT number FROM documents WHERE type = 'purchase' AND supplier_id = ? AND ref_no = ? AND status = 'posted' AND legacy = 0")
           .get(supplierId, refNo);
         if (dup) throw bad(`رقم الفاتورة ${refNo} مسجّل لهذا المورد في السند ${dup.number}`, 'ref_no');
       }
@@ -334,7 +337,7 @@ export function registerDocuments(router, db) {
     const rows = db
       .prepare(
         `SELECT d.id, d.type, d.number, d.doc_date, d.created_at, d.ref_no, d.pay_mode, d.party_name, d.total_fils, d.tax_fils, d.cost_fils,
-                d.invoice_discount_fils, d.stock_in_kind, d.user_name, s.name AS supplier_name,
+                d.invoice_discount_fils, d.stock_in_kind, d.user_name, d.legacy, d.doc_time, s.name AS supplier_name,
                 (SELECT COUNT(*) FROM document_lines l WHERE l.document_id = d.id) AS line_count
          ${from} ORDER BY d.id DESC LIMIT ${limit} OFFSET ${offset}`
       )
@@ -347,7 +350,7 @@ export function registerDocuments(router, db) {
   router.get('/api/sales/today', () => {
     const now = today();
     const head = db
-      .prepare("SELECT COUNT(*) AS count, COALESCE(SUM(total_fils), 0) AS total_fils FROM documents WHERE type = 'sale' AND status = 'posted' AND doc_date = ?")
+      .prepare("SELECT COUNT(*) AS count, COALESCE(SUM(total_fils), 0) AS total_fils FROM documents WHERE type = 'sale' AND status = 'posted' AND legacy = 0 AND doc_date = ?")
       .get(now);
     const methods = db
       .prepare(
