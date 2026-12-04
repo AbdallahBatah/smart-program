@@ -14,9 +14,9 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-node -e "const [a,b]=process.versions.node.split('.').map(Number); process.exit(a>22||(a===22&&b>=5)?0:1)"
+node -e "const [a,b]=process.versions.node.split('.').map(Number); process.exit(a>22||(a===22&&b>=13)?0:1)"
 if errorlevel 1 (
-  echo This program needs Node.js 22.5 or newer. Installed version:
+  echo This program needs Node.js 22.13 or newer. Installed version:
   node -v
   echo Download the current version from https://nodejs.org , install it, then run install.bat again.
   pause
