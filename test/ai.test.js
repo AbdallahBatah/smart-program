@@ -109,3 +109,15 @@ test('قراءة فاتورة المورد: تطابق المورد والموا
   assert.equal((await call('POST', '/api/ai/read-invoice', { media_type: 'application/pdf', image_base64: 'AAAA' })).status, 400);
   await close();
 });
+
+test('كلمة المرور: بلا ترويسة يُرفض الطلب، وبالصحيحة يُقبل', async () => {
+  const { server } = createApp(openDb(':memory:'), { env: { APP_PASSWORD: 'سر123' } });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  assert.equal((await fetch(`${base}/api/lookups`)).status, 401);
+  assert.equal((await fetch(`${base}/`)).status, 401);
+  const auth = (p) => ({ headers: { Authorization: `Basic ${Buffer.from(`user:${p}`).toString('base64')}` } });
+  assert.equal((await fetch(`${base}/api/lookups`, auth('خطأ'))).status, 401);
+  assert.equal((await fetch(`${base}/api/lookups`, auth('سر123'))).status, 200);
+  await new Promise((r) => server.close(r));
+});

@@ -8,6 +8,8 @@ import { registerItems } from './routes/items.js';
 import { registerDocuments } from './routes/documents.js';
 import { registerVouchers } from './routes/vouchers.js';
 import { registerAi } from './routes/ai.js';
+import { registerImport } from './routes/import.js';
+import { timingSafeEqual } from 'node:crypto';
 
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -19,9 +21,25 @@ export function createApp(db = openDb(), aiOpts = {}) {
   registerDocuments(router, db);
   registerVouchers(router, db);
   registerAi(router, db, aiOpts);
+  registerImport(router, db);
+
+  // حماية بكلمة مرور: إن وُضع APP_PASSWORD في إعدادات التشغيل (Secrets) يطلب المتصفح كلمة المرور قبل فتح أي صفحة أو بيانات.
+  const password = (aiOpts.env || process.env).APP_PASSWORD || '';
+  const allowed = (req) => {
+    if (!password) return true;
+    const [scheme, token] = String(req.headers.authorization || '').split(' ');
+    if (scheme !== 'Basic' || !token) return false;
+    const given = Buffer.from(Buffer.from(token, 'base64').toString('utf8').split(':').slice(1).join(':'));
+    const want = Buffer.from(password);
+    return given.length === want.length && timingSafeEqual(given, want);
+  };
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
+    if (!allowed(req)) {
+      res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Pharmacy", charset="UTF-8"', 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('كلمة المرور مطلوبة');
+    }
     try {
       if (url.pathname.startsWith('/api/')) {
         const found = router.match(req.method, url.pathname);
@@ -49,5 +67,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { server } = createApp();
   server.listen(port, '0.0.0.0', () => {
     console.log(`نظام الصيدلية يعمل على http://localhost:${port}`);
+    if (!process.env.APP_PASSWORD) console.log('تنبيه: البرنامج بلا كلمة مرور. أضف APP_PASSWORD في Secrets قبل إدخال بيانات حقيقية.');
   });
 }

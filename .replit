@@ -1,5 +1,6 @@
 modules = ["nodejs-22"]
-run = "npm start"
+# عند كل تشغيل يُسحب آخر تحديث من GitHub ثم يبدأ البرنامج.
+run = ["sh", "-c", "git pull --ff-only origin main || echo 'تعذر سحب التحديث، يعمل البرنامج بالنسخة الحالية'; npm start"]
 
 [deployment]
 run = ["sh", "-c", "npm start"]

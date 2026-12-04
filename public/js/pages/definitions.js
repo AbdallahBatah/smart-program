@@ -150,9 +150,61 @@ export async function definitionsPage(view, { onLookupsChanged }) {
         }, 'حفظ'))));
   }
 
+  // نقل البيانات من Smart Pharmacy: معاينة ثم استيراد.
+  function importCard() {
+    const out = h('div', {});
+    const file = h('input', { type: 'file', accept: '.dmp', hidden: true });
+    const send = async (f, params) => {
+      const res = await fetch(`/api/import/smart-dump${params}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'تعذر الاستيراد');
+      return data;
+    };
+    const jod = (fils) => (fils / 1000).toLocaleString('en', { minimumFractionDigits: 3 });
+    file.onchange = async () => {
+      const f = file.files[0];
+      file.value = '';
+      if (!f) return;
+      setChildren(out, h('p', { class: 'muted' }, 'جارٍ قراءة الملف… قد يأخذ دقيقة.'));
+      try {
+        const { summary: s, current } = await send(f, '');
+        const docs = Object.values(s.documents).reduce((n, d) => n + d.count, 0);
+        const hasData = current.items || current.documents;
+        const replace = h('input', { type: 'checkbox' });
+        const go = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+          if (hasData && !replace.checked) return toast('فعّل «استبدال البيانات الحالية» أولاً.', 'warning');
+          go.disabled = true;
+          setChildren(out, h('p', { class: 'muted' }, 'جارٍ الاستيراد… لا تغلق الصفحة.'));
+          try {
+            await send(f, `?apply=1${hasData ? '&replace=1' : ''}`);
+            await changed();
+            toast(`تم نقل ${s.items.toLocaleString('en')} مادة و${docs.toLocaleString('en')} مستنداً من Smart Pharmacy.`);
+          } catch (err) {
+            setChildren(out, h('p', { class: 'ai-error' }, err.message));
+          }
+        } }, 'تنفيذ الاستيراد');
+        setChildren(out,
+          h('ul', { class: 'help-list' },
+            h('li', {}, `المواد: ${s.items.toLocaleString('en')}، منها لها رصيد ${s.stock_items.toLocaleString('en')} في ${s.lots.toLocaleString('en')} تشغيلة بقيمة ${jod(s.stock_value_fils)} دينار.`),
+            h('li', {}, `الموردون: ${s.suppliers}، الأسماء العلمية: ${s.scientific_names}، باركودات إضافية: ${s.barcodes.toLocaleString('en')}.`),
+            h('li', {}, `أرشيف المستندات: ${docs.toLocaleString('en')} مستنداً للعرض، والترقيم الجديد يكمل من حيث توقف البرنامج القديم.`)),
+          hasData ? h('label', { class: 'check' }, replace, ` استبدال البيانات الحالية (${current.items} مادة و${current.documents} مستنداً ستُحذف)`) : null,
+          h('div', { style: 'margin-top:10px' }, go));
+      } catch (err) {
+        setChildren(out, h('p', { class: 'ai-error' }, err.message));
+      }
+    };
+    return h('section', { class: 'card', style: 'grid-column: 1 / -1' },
+      h('h3', {}, 'نقل البيانات من Smart Pharmacy'),
+      h('p', { class: 'muted' }, 'اختر آخر ملف نسخة احتياطية (.dmp) من مجلد Backup. تظهر معاينة أولاً ولا يتغير شيء حتى تضغط «تنفيذ الاستيراد». كلمات المرور لا تُنقل.'),
+      window.__DEMO__ ? h('p', { class: 'muted' }, 'النقل يعمل في البرنامج الفعلي على Replit، وليس في النسخة التجريبية.') : h('button', { class: 'btn', type: 'button', onclick: () => file.click() }, 'اختيار ملف النسخة الاحتياطية'),
+      file, out);
+  }
+
   function render() {
     setChildren(grid, 
       general(),
+      importCard(),
       pricingRules(),
       simpleList({ title: 'الموردون والوكلاء', path: '/api/suppliers', rows: lookups.suppliers, label: 'مورد' }),
       simpleList({ title: 'الأسماء العلمية', path: '/api/scientific-names', rows: lookups.scientific_names, label: 'اسم علمي', ltr: true }),
