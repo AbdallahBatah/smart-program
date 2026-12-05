@@ -72,7 +72,7 @@ export function formatSaleQty({ boxes, units }) {
 
 // فاتورة البيع. الأسعار شاملة الضريبة.
 // السطر: { boxes, units, box_fils, unit_fils, discount_pct, tax_pct }
-// خصم الفاتورة: { type: 'pct' | 'amount' | 'final', value } و final = المبلغ الذي سيدفعه الزبون.
+// خصم الفاتورة: { type: 'pct' | 'amount' | 'final', value } و final = المبلغ الذي سيدفعه الزبون. القيمة السالبة زيادة.
 export function calcSale({ lines, discount = null }) {
   const base = lines.map((l) => {
     const gross = (l.boxes || 0) * (l.box_fils || 0) + (l.units || 0) * (l.unit_fils || 0);
@@ -86,7 +86,8 @@ export function calcSale({ lines, discount = null }) {
     if (discount.type === 'pct') invoiceDiscount = Math.round((subtotal * v) / 100);
     else if (discount.type === 'amount') invoiceDiscount = Math.round(v);
     else if (discount.type === 'final') invoiceDiscount = subtotal - Math.round(v);
-    invoiceDiscount = Math.max(0, Math.min(invoiceDiscount, subtotal));
+    // خصم سالب = زيادة على الفاتورة (أخذ البائع أكثر من السعر). الحدّان: لا يتجاوز المجموع نزولاً ولا يضاعفه صعوداً.
+    invoiceDiscount = Math.max(-subtotal, Math.min(invoiceDiscount, subtotal));
   }
   const shares = distribute(invoiceDiscount, base.map((b) => b.net));
   const out = lines.map((l, i) => {

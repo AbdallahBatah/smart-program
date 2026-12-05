@@ -39,7 +39,7 @@ function paper(doc, format) {
         h('td', { class: 'num' }, money(isSale ? l.net_fils : l.net_fils)))))),
     h('div', { class: 'p-totals' },
       row('المجموع', money(doc.gross_fils)),
-      doc.line_discount_fils + doc.invoice_discount_fils ? row('الخصم', money(doc.line_discount_fils + doc.invoice_discount_fils)) : null,
+      doc.line_discount_fils + doc.invoice_discount_fils ? row(doc.line_discount_fils + doc.invoice_discount_fils < 0 ? 'زيادة' : 'الخصم', money(Math.abs(doc.line_discount_fils + doc.invoice_discount_fils))) : null,
       row(isSale ? 'منها ضريبة' : 'الضريبة', money(doc.tax_fils)),
       row('النهائي', money(doc.total_fils), true),
       ...(doc.payments || []).map((p) => row(PAY[p.method] || p.method, money(p.amount_fils)))),

@@ -332,13 +332,17 @@ export function registerDocuments(router, db) {
       if (!insSaleCompany) throw bad('اختر شركة التأمين', 'insurance');
       if (!['cash', 'card', 'cliq', 'wallet'].includes(insSale.share_method || 'cash')) throw bad('طريقة دفع تحمّل المريض غير معروفة', 'insurance');
       const share = Number(insSale.share_pct);
-      if (!Number.isFinite(share) || share < 0 || share > 100) throw bad('نسبة تحمّل المريض بين 0 و100', 'insurance');
+      // التحمّل نسبة، أو مبلغ فعلي أخذه الصيدلاني من المريض.
+      if (insSale.share_amount_fils !== undefined && insSale.share_amount_fils !== null) {
+        const amt = Number(insSale.share_amount_fils);
+        if (!Number.isInteger(amt) || amt < 0) throw bad('مبلغ تحمّل المريض غير صحيح', 'insurance');
+      } else if (!Number.isFinite(share) || share < 0 || share > 100) throw bad('نسبة تحمّل المريض بين 0 و100', 'insurance');
     }
     const insDiscountPct = insSale ? Math.min(100, Math.max(0, Number(getSetting(db, 'insurance_discount_pct', '6')) || 0)) : 0;
     const discount = insSale ? (insDiscountPct > 0 ? { type: 'pct', value: insDiscountPct } : null) : body.discount && body.discount.value !== '' && body.discount.value !== null && body.discount.value !== undefined
       ? { type: ['pct', 'amount', 'final'].includes(body.discount.type) ? body.discount.type : 'pct', value: Number(body.discount.value) }
       : null;
-    if (discount && (!Number.isFinite(discount.value) || discount.value < 0)) throw bad('قيمة الخصم غير صحيحة', 'discount');
+    if (discount && (!Number.isFinite(discount.value) || (discount.type === 'final' && discount.value < 0) || (discount.type === 'pct' && discount.value < -100))) throw bad('قيمة الخصم غير صحيحة', 'discount');
     const calc = calcSale({
       lines: lines.map((l) => ({ boxes: l.q.boxes, units: l.q.units, box_fils: l.box_fils, unit_fils: l.unit_fils, discount_pct: l.discount_pct, tax_pct: l.tax_pct })),
       discount,
@@ -348,14 +352,16 @@ export function registerDocuments(router, db) {
       const given = ((calc.gross_fils - calc.total_fils) / calc.gross_fils) * 100;
       if (given > user.max_discount_pct + 0.005) throw bad(`الخصم ${given.toFixed(1)}% يتجاوز الحد المسموح لك (${user.max_discount_pct}%). راجع المدير.`, 'discount');
     }
-    if (discount && discount.type === 'final' && Math.round(discount.value) > calc.gross_fils - calc.line_discount_fils) {
-      throw bad('السعر النهائي أعلى من مجموع الفاتورة', 'discount');
+    // خصم سالب (زيادة على الفاتورة: أخذ البائع أكثر من السعر) يحتاج صلاحية تعديل السعر.
+    if (calc.invoice_discount_fils < 0 && user && user.role !== 'admin' && !user.permissions.includes('price_edit')) {
+      throw new HttpError(403, 'لا تملك صلاحية زيادة مبلغ الفاتورة. راجع المدير.');
     }
 
     const partyName = insSale ? insSaleCompany.name : String(body.party_name ?? '').trim() || null;
     // تحمّل المريض نسبة من قيمة الفاتورة قبل خصم الشركة، والشركة عليها الباقي بعد خصمها.
     const insBefore = calc.total_fils + calc.invoice_discount_fils;
-    const insPatient = insSale ? Math.min(calc.total_fils, Math.round((insBefore * Number(insSale.share_pct)) / 100)) : 0;
+    const insByAmount = insSale && insSale.share_amount_fils !== undefined && insSale.share_amount_fils !== null;
+    const insPatient = !insSale ? 0 : Math.min(calc.total_fils, insByAmount ? Number(insSale.share_amount_fils) : Math.round((insBefore * Number(insSale.share_pct)) / 100));
     let payments = insSale
       ? [{ method: insSale.share_method || 'cash', amount_fils: insPatient }, { method: 'credit', amount_fils: calc.total_fils - insPatient }]
       : Array.isArray(body.payments) && body.payments.length
@@ -433,7 +439,7 @@ export function registerDocuments(router, db) {
       for (const p of payments) insertPayment.run(docId, p.method, p.amount_fils);
       if (insSale) {
         const patient = String(insSale.patient_name ?? '').trim().slice(0, 120);
-        const note = [`تأمين: ${insSaleCompany.name}`, patient ? `المريض: ${patient}` : '', `تحمّل المريض ${Number(insSale.share_pct)}% = ${(insPatient / 1000).toFixed(3)}`, `خصم الشركة ${insDiscountPct}%`,
+        const note = [`تأمين: ${insSaleCompany.name}`, patient ? `المريض: ${patient}` : '', insByAmount ? `تحمّل المريض مبلغ ${(insPatient / 1000).toFixed(3)}` : `تحمّل المريض ${Number(insSale.share_pct)}% = ${(insPatient / 1000).toFixed(3)}`, `خصم الشركة ${insDiscountPct}%`,
           String(insSale.approval_no ?? '').trim() ? `موافقة ${String(insSale.approval_no).trim()}` : ''].filter(Boolean).join(' · ');
         db.prepare('UPDATE documents SET insurance_company_id = ?, approval_no = ?, notes = ? WHERE id = ?').run(insSaleCompany.id, String(insSale.approval_no ?? '').trim() || null, note, docId);
       }

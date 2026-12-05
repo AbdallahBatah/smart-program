@@ -233,6 +233,19 @@ test('بيع على حساب شركة تأمين: خصم 6%، تحمّل الم�
     const zero = (await call('POST', '/api/sales', { lines: [{ item_id: item.id, lot_id: lot.id, qty: '1' }], insurance_sale: { company_id: company.id, patient_name: 'س', share_pct: 0 } })).body;
     assert.deepEqual(db.prepare('SELECT method, amount_fils FROM document_payments WHERE document_id = ?').all(zero.id).map((p) => [p.method, p.amount_fils]), [['credit', 3480 - Math.round(3480 * 0.06)]]);
     assert.equal((await call('POST', '/api/sales', { lines: [{ item_id: item.id, lot_id: lot.id, qty: '1' }], insurance_sale: { company_id: 999, share_pct: 0 } })).status, 400);
+    // مبلغ فعلي أخذه الصيدلاني من المريض بدل النسبة: الباقي ذمم على الشركة.
+    const byAmount = (await call('POST', '/api/sales', { lines: [{ item_id: item.id, lot_id: lot.id, qty: '1' }], insurance_sale: { company_id: company.id, patient_name: 'ص', share_pct: 20, share_amount_fils: 1000, share_method: 'cash' } })).body;
+    const paid = Object.fromEntries(db.prepare('SELECT method, amount_fils FROM document_payments WHERE document_id = ?').all(byAmount.id).map((p) => [p.method, p.amount_fils]));
+    assert.equal(paid.cash, 1000);
+    assert.equal(paid.credit, byAmount.total_fils - 1000);
+    assert.match(db.prepare('SELECT notes FROM documents WHERE id = ?').get(byAmount.id).notes, /تحمّل المريض مبلغ 1\.000/);
+    assert.equal((await call('POST', '/api/sales', { lines: [{ item_id: item.id, lot_id: lot.id, qty: '1' }], insurance_sale: { company_id: company.id, share_amount_fils: -5 } })).status, 400);
+    // خصم سالب على الفاتورة = زيادة: المجموع يرتفع بقيمته.
+    const plain = (await call('POST', '/api/sales', { lines: [{ item_id: item.id, lot_id: lot.id, qty: '1' }] })).body;
+    const more = (await call('POST', '/api/sales', { lines: [{ item_id: item.id, lot_id: lot.id, qty: '1' }], discount: { type: 'amount', value: -1000 } })).body;
+    assert.equal(more.total_fils, plain.total_fils + 1000);
+    assert.equal(db.prepare('SELECT invoice_discount_fils FROM documents WHERE id = ?').get(more.id).invoice_discount_fils, -1000);
+    assert.equal(db.prepare('SELECT SUM(total_fils) AS n FROM document_lines WHERE document_id = ?').get(more.id).n, more.total_fils);
   } finally { await close(); }
 });
 

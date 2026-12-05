@@ -136,7 +136,7 @@ export async function openDocument(id, { saved = null } = {}) {
       h('div', { class: 'totals', style: 'max-width:340px;margin-inline-start:auto' },
         row('المجموع', money(doc.gross_fils)),
         doc.line_discount_fils ? row('خصم السطور', money(doc.line_discount_fils)) : null,
-        doc.invoice_discount_fils ? row('خصم الفاتورة', money(doc.invoice_discount_fils)) : null,
+        doc.invoice_discount_fils ? row(doc.invoice_discount_fils < 0 ? 'زيادة على الفاتورة' : 'خصم الفاتورة', money(Math.abs(doc.invoice_discount_fils))) : null,
         row(isSale ? 'منها ضريبة' : 'الضريبة', money(doc.tax_fils)),
         row('النهائي', money(doc.total_fils), 'grand'),
         ...doc.payments.map((p) => row(PAY_LABEL[p.method] || p.method, money(p.amount_fils))))));

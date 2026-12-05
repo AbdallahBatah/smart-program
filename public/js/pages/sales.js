@@ -49,7 +49,7 @@ export async function salesPage(view) {
   const totalSub = h('div', { class: 'sub' });
   const discType = h('select', { 'aria-label': 'نوع الخصم' },
     h('option', { value: 'pct' }, 'خصم %'), h('option', { value: 'amount' }, 'خصم مبلغ'), h('option', { value: 'final' }, 'السعر النهائي'));
-  const discValue = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr', placeholder: '0', 'aria-label': 'قيمة الخصم' });
+  const discValue = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr', placeholder: '0', 'aria-label': 'قيمة الخصم', title: 'اكتب قيمة سالبة (مثل -1) لزيادة مبلغ الفاتورة إذا أُخذ من الزبون أكثر من السعر' });
   const party = h('input', { type: 'text', placeholder: 'اسم الحساب (للذمم والتأمين)' });
   const received = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr', placeholder: 'المبلغ المستلم' });
   const change = h('b', { class: 'num' }, '—');
@@ -91,7 +91,7 @@ export async function salesPage(view) {
     setChildren(totalSub, 
       h('span', {}, 'المجموع ', h('span', { class: 'num' }, money(c.gross_fils))),
       c.line_discount_fils + c.invoice_discount_fils
-        ? h('span', {}, 'الخصم ', h('span', { class: 'num' }, `${money(c.line_discount_fils + c.invoice_discount_fils)}`))
+        ? h('span', {}, c.line_discount_fils + c.invoice_discount_fils < 0 ? 'زيادة ' : 'الخصم ', h('span', { class: 'num' }, `${money(Math.abs(c.line_discount_fils + c.invoice_discount_fils))}`))
         : h('span', {}, 'منها ضريبة ', h('span', { class: 'num' }, money(c.tax_fils))));
     const got = toFils(t.received);
     change.textContent = got && got >= c.total_fils ? money(got - c.total_fils) : '—';
@@ -416,23 +416,27 @@ export async function salesPage(view) {
     const patient = h('input', { type: 'text', placeholder: 'اسم المريض', autocomplete: 'off', value: t.party || '' });
     const approval = h('input', { type: 'text', class: 'ltr', placeholder: 'اختياري' });
     const custom = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr', placeholder: 'نسبة أخرى', style: 'width:110px' });
+    // أو المبلغ الفعلي الذي أخذه الصيدلاني من المريض (يُقدَّم على النسبة إن كُتب).
+    const actual = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr', placeholder: '0.000', 'aria-label': 'المبلغ المأخوذ من المريض', style: 'width:130px' });
+    const actualFils = () => { const f = actual.value.trim() === '' ? null : toFils(actual.value); return Number.isInteger(f) && f >= 0 ? f : null; };
     const shares = h('div', { class: 'seg ins-seg' });
     const methods = h('div', { class: 'seg ins-seg' });
     const summary = h('div', { class: 'ins-sum' });
     const amounts = () => {
       const discount = Math.round((gross * settings.discount_pct) / 100);
-      const patientPays = Math.min(gross - discount, Math.round((gross * state.share) / 100));
+      const patientPays = Math.min(gross - discount, actualFils() ?? Math.round((gross * state.share) / 100));
       return { discount, patientPays, company: gross - discount - patientPays };
     };
     const draw = () => {
-      setChildren(shares, ...settings.shares.map((v) => h('button', { type: 'button', class: `btn ${state.share === v && !custom.value ? 'primary' : ''}`, onclick: () => { state.share = v; custom.value = ''; draw(); } }, `${v}%`)));
+      setChildren(shares, ...settings.shares.map((v) => h('button', { type: 'button', class: `btn ${state.share === v && !custom.value && actualFils() === null ? 'primary' : ''}`, onclick: () => { state.share = v; custom.value = ''; actual.value = ''; draw(); } }, `${v}%`)));
       setChildren(methods, ...[['cash', 'كاش'], ['card', 'فيزا'], ['cliq', 'كليك']].map(([v, label]) => h('button', { type: 'button', class: `btn ${state.method === v ? 'primary' : ''}`, onclick: () => { state.method = v; draw(); } }, label)));
       const a = amounts();
       const row = (label, value, cls = '') => h('div', { class: cls }, h('span', {}, label), h('b', { class: 'num' }, money(value)));
       setChildren(summary, row('قيمة الفاتورة', gross), row(`خصم شركة التأمين ${settings.discount_pct}%`, a.discount),
-        row(`يدفع المريض الآن (${state.share}%)`, a.patientPays, 'pay'), row('ذمم على شركة التأمين', a.company, 'due'));
+        row(actualFils() !== null ? 'يدفع المريض الآن (مبلغ مكتوب)' : `يدفع المريض الآن (${state.share}%)`, a.patientPays, 'pay'), row('ذمم على شركة التأمين', a.company, 'due'));
     };
-    custom.oninput = () => { const v = Number(custom.value); if (Number.isFinite(v) && v >= 0 && v <= 100) { state.share = v; draw(); } };
+    custom.oninput = () => { const v = Number(custom.value); if (Number.isFinite(v) && v >= 0 && v <= 100) { state.share = v; actual.value = ''; draw(); } };
+    actual.oninput = () => { actual.classList.toggle('invalid', actual.value.trim() !== '' && actualFils() === null); draw(); };
     const restore = () => { t.discountType = before.type; t.discountValue = before.value; refreshTotals(); };
     let saved = false;
     const dialog = h('dialog', { class: 'ask', style: 'width:min(560px,96vw)' },
@@ -442,6 +446,7 @@ export async function salesPage(view) {
         h('div', { class: 'field w8' }, h('label', {}, 'اسم المريض'), patient),
         h('div', { class: 'field w4' }, h('label', {}, 'رقم الموافقة أو النموذج'), approval),
         h('div', { class: 'field w12' }, h('label', {}, 'نسبة تحمّل المريض'), h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, shares, custom)),
+        h('div', { class: 'field w12' }, h('label', {}, 'أو المبلغ المأخوذ فعلاً من المريض (دينار)'), h('div', { style: 'display:flex;gap:8px;align-items:center' }, actual, h('span', { class: 'muted' }, 'إن كتبته يُعتمد بدل النسبة، والباقي ذمم على الشركة.'))),
         h('div', { class: 'field w12' }, h('label', {}, 'طريقة دفع تحمّل المريض'), methods)),
       summary,
       h('div', { class: 'actions' },
@@ -449,7 +454,9 @@ export async function salesPage(view) {
           if (!company.value) return toast('اختر شركة التأمين.', 'error');
           if (!patient.value.trim()) { patient.focus(); return toast('اكتب اسم المريض.', 'error'); }
           const chosen = companies.find((c) => c.id === Number(company.value));
+          if (actual.value.trim() !== '' && actualFils() === null) { actual.focus(); return toast('المبلغ المأخوذ من المريض غير صحيح.', 'error'); }
           const a = amounts();
+          if (actualFils() !== null && actualFils() > gross - a.discount) { actual.focus(); return toast(`المبلغ أكبر من قيمة الفاتورة بعد خصم الشركة (${money(gross - a.discount)}).`, 'error'); }
           saved = true;
           dialog.close();
           // الخصم يُعرض على الفاتورة كما سيحسبه الخادم، والدفعات تحمّل المريض ثم ذمم الشركة.
@@ -459,7 +466,7 @@ export async function salesPage(view) {
           pay('credit', {
             payments: [{ method: state.method, amount_fils: a.patientPays }, { method: 'credit', amount_fils: a.company }].filter((p) => p.amount_fils > 0),
             party: chosen.name,
-            insuranceSale: { company_id: chosen.id, patient_name: patient.value.trim(), share_pct: state.share, share_method: state.method, approval_no: approval.value.trim() },
+            insuranceSale: { company_id: chosen.id, patient_name: patient.value.trim(), share_pct: state.share, ...(actualFils() !== null ? { share_amount_fils: actualFils() } : {}), share_method: state.method, approval_no: approval.value.trim() },
           });
         } }, 'حفظ'),
         h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'إلغاء')));
