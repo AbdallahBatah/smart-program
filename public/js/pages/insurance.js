@@ -1,6 +1,7 @@
 // التأمين: شركات التأمين وفئاتها، المرضى، والمطالبات.
 import { api } from '../api.js';
-import { h, money, formatDate, toast, setChildren, confirmDialog } from '../ui.js';
+import { h, money, formatDate, toast, setChildren, confirmDialog, promptDialog } from '../ui.js';
+import { session } from '../auth-ui.js';
 import { openDocument } from './documents.js';
 
 const toFils = (text) => Math.round(Number(String(text).replace(',', '.')) * 1000);
@@ -25,8 +26,9 @@ export async function insurancePage(view) {
   function drawCompanies() {
     const name = h('input', { type: 'text', placeholder: 'اسم شركة التأمين' });
     const copay = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr', placeholder: 'تحمّل المريض %', style: 'width:140px' });
+    const isAdmin = !session.has_users || session.user?.role === 'admin';
     setChildren(body,
-      h('section', { class: 'card' }, h('h3', {}, 'شركة جديدة'),
+      !isAdmin ? h('p', { class: 'muted' }, 'إضافة شركات التأمين وتعديلها وحذفها للمدير فقط.') : h('section', { class: 'card' }, h('h3', {}, 'شركة جديدة'),
         h('div', { class: 'rep-filters' }, name, copay, h('button', { class: 'btn primary', type: 'button', onclick: () => run(async () => {
           await api.post('/api/insurance/companies', { name: name.value, copay_pct: Number(copay.value) || 0 });
           toast('أُضيفت الشركة مع فئة «عام». أضف فئاتها الأخرى من بطاقتها.');
@@ -38,7 +40,15 @@ export async function insurancePage(view) {
         const cDisc = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr', placeholder: 'خصم الشركة %', style: 'width:120px' });
         return h('section', { class: 'card' },
           h('div', { style: 'display:flex;gap:10px;align-items:center' }, h('h3', {}, c.name), c.is_active ? null : h('span', { class: 'tag off' }, 'موقوفة'), h('span', { class: `tag ${c.balance_fils > 0 ? 'warn' : 'info'}`, title: 'الذمة على الشركة: الرصيد المنقول + مبيعات الذمم − المردودات − المقبوض' }, `الذمة ${money(c.balance_fils || 0)}`), h('div', { class: 'spacer', style: 'flex:1' }),
-            h('button', { class: 'btn small', type: 'button', onclick: () => run(async () => { await api.put(`/api/insurance/companies/${c.id}`, { ...c, is_active: !c.is_active }); draw(); }) }, c.is_active ? 'إيقاف' : 'تفعيل')),
+            ...(isAdmin ? [
+              h('button', { class: 'btn small', type: 'button', onclick: () => promptDialog({ title: `تعديل اسم الشركة`, label: 'اسم شركة التأمين', value: c.name, save: async (v) => { await api.put(`/api/insurance/companies/${c.id}`, { ...c, name: v }); toast('عُدّل اسم الشركة وانتقل إلى فواتيرها وذمتها'); draw(); } }) }, 'تعديل'),
+              h('button', { class: 'btn small', type: 'button', onclick: () => run(async () => { await api.put(`/api/insurance/companies/${c.id}`, { ...c, is_active: !c.is_active }); draw(); }) }, c.is_active ? 'إيقاف' : 'تفعيل'),
+              h('button', { class: 'btn small danger', type: 'button', onclick: () => run(async () => {
+                if (!(await confirmDialog({ title: 'حذف شركة التأمين', message: `تُحذف «${c.name}» وفئاتها نهائياً. لا يمكن التراجع.`, confirmLabel: 'حذف', danger: true }))) return;
+                await api.del(`/api/insurance/companies/${c.id}`);
+                toast(`حُذفت «${c.name}»`);
+                draw();
+              }) }, 'حذف')] : [])),
           h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, h('th', {}, 'الفئة'), h('th', {}, 'تحمّل المريض %'), h('th', {}, 'خصم الشركة %'), h('th', {}, ''))),
             h('tbody', {}, ...c.classes.map((k) => {
               const a = h('input', { type: 'text', class: 'num ltr', value: k.copay_pct, style: 'width:80px', 'aria-label': 'تحمّل المريض' });

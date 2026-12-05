@@ -232,3 +232,26 @@ test('الصيدلاني يحذف فاتورة مبيعات ولا يحذف فا
     assert.equal((await call('DELETE', `/api/documents/${s1.id}`, null, ph)).status, 200);
   } finally { await close(); }
 });
+
+test('شركات التأمين: الإضافة والتعديل والحذف للمدير فقط، والحذف يُرفض إن كانت عليها فواتير', async () => {
+  const { call: raw, db, close } = await start();
+  const call = async (m, p, body, cookie) => { const r = await raw(m, p, body, cookie); return { ...r, cookie: r.headers.get('set-cookie') }; };
+  try {
+    const a = await call('POST', '/api/setup', { username: 'admin', name: 'المدير', password: 'secret12' });
+    const admin = a.cookie.split(';')[0];
+    await call('POST', '/api/users', { username: 'cash2', name: 'صيدلاني', password: 'secret12', role: 'pharmacist' }, admin);
+    const ph = (await call('POST', '/api/login', { username: 'cash2', password: 'secret12' })).cookie.split(';')[0];
+    assert.equal((await call('POST', '/api/insurance/companies', { name: 'شركة أ' }, ph)).status, 403);
+    const c = (await call('POST', '/api/insurance/companies', { name: 'شركة أ' }, admin)).body;
+    assert.equal((await call('PUT', `/api/insurance/companies/${c.id}`, { ...c, name: 'شركة ب' }, ph)).status, 403);
+    assert.equal((await call('DELETE', `/api/insurance/companies/${c.id}`, null, ph)).status, 403);
+    db.prepare("INSERT INTO account_openings (kind, party_name, amount_fils, as_of) VALUES ('customer', 'شركة أ', 5000, '2026-01-01')").run();
+    const renamed = (await call('PUT', `/api/insurance/companies/${c.id}`, { ...c, name: 'شركة ب' }, admin)).body;
+    assert.equal(renamed.name, 'شركة ب');
+    assert.equal(renamed.balance_fils, 5000);
+    assert.equal((await call('DELETE', `/api/insurance/companies/${c.id}`, null, admin)).status, 400);
+    db.prepare("DELETE FROM account_openings WHERE party_name = 'شركة ب'").run();
+    assert.equal((await call('DELETE', `/api/insurance/companies/${c.id}`, null, admin)).status, 200);
+    assert.equal((await call('GET', '/api/insurance/companies', null, admin)).body.length, 0);
+  } finally { close(); }
+});

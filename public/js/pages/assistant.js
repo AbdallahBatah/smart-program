@@ -13,8 +13,15 @@ export async function assistantPage(view) {
   const aiState = h('span', { class: 'tag off' }, '');
   // فترة اختيارية للمؤشرات والرسم والأكثر مبيعاً.
   const range = { from: '', to: '' };
-  const fromIn = h('input', { type: 'date', 'aria-label': 'من تاريخ', onchange: (e) => { range.from = e.target.value; } });
-  const toIn = h('input', { type: 'date', 'aria-label': 'إلى تاريخ', onchange: (e) => { range.to = e.target.value; } });
+  let loads = 0;
+  // أي تغيير في التاريخ يحدّث اللوحة فوراً. تاريخ واحد فقط يعني ذلك اليوم.
+  const fromIn = h('input', { type: 'date', 'aria-label': 'من تاريخ', onchange: (e) => { range.from = e.target.value; load(); } });
+  const toIn = h('input', { type: 'date', 'aria-label': 'إلى تاريخ', onchange: (e) => { range.to = e.target.value; load(); } });
+  const period = () => {
+    let from = range.from || range.to; let to = range.to || range.from;
+    if (from && to && from > to) [from, to] = [to, from];
+    return from ? { from, to } : null;
+  };
   view.append(h('div', { class: 'page-head' }, h('h1', {}, 'المساعد الذكي'), aiState, h('div', { class: 'spacer' }),
     h('label', { class: 'rep-field' }, h('span', {}, 'من'), fromIn), h('label', { class: 'rep-field' }, h('span', {}, 'إلى'), toIn),
     h('button', { class: 'btn small primary', onclick: () => load() }, 'عرض الفترة'),
@@ -29,7 +36,7 @@ export async function assistantPage(view) {
     document.body.append(dialog);
     dialog.showModal();
     try {
-      const q = new URLSearchParams({ top: 2000, ...(range.from && range.to ? range : {}) });
+      const q = new URLSearchParams({ top: 2000, ...(period() || {}) });
       const d = await api.get(`/api/dashboard?${q}`);
       setChildren(out, h('p', { class: 'muted' }, `${d.top_items.length.toLocaleString('en')} مادة بيعت. اضغط عنوان أي عمود للترتيب، واكتب في خانة الفلترة للبحث.`),
         h('table', { class: 'mini' },
@@ -99,11 +106,17 @@ export async function assistantPage(view) {
 
   async function load() {
     let d;
+    const p = period();
+    const turn = ++loads;
+    board.style.opacity = '0.5';
     try {
-      d = await api.get(range.from && range.to ? `/api/dashboard?from=${range.from}&to=${range.to}` : '/api/dashboard');
+      d = await api.get(p ? `/api/dashboard?from=${p.from}&to=${p.to}` : '/api/dashboard');
     } catch (err) {
+      board.style.opacity = '';
       return setChildren(board, h('p', { class: 'ai-error' }, err.message));
     }
+    board.style.opacity = '';
+    if (turn !== loads) return;
     aiState.className = `tag ${d.ai_enabled ? 'ok' : 'warn'}`;
     aiState.textContent = d.ai_enabled ? 'الذكاء الاصطناعي مفعّل' : 'الذكاء الاصطناعي غير مفعّل';
     const table = (rows, cols, empty) => (rows.length

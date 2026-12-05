@@ -1,8 +1,14 @@
 // التأمين والمرضى: الشركات وفئاتها (نسبة تحمّل المريض وخصم الشركة)، المرضى، والمطالبات الشهرية.
 import { RECEIVABLES_SQL } from './accounts.js';
 import { audit, tx, getSetting, setSetting } from '../db.js';
-import { bad, notFound, intParam, readJson } from '../http.js';
-import { currentUserName } from '../context.js';
+import { bad, notFound, intParam, readJson, HttpError } from '../http.js';
+import { currentUser, currentUserName } from '../context.js';
+
+// تعريف شركات التأمين (إضافة، تعديل، حذف) للمدير فقط.
+const adminOnly = () => {
+  const me = currentUser();
+  if (me && me.role !== 'admin') throw new HttpError(403, 'تعريف شركات التأمين وتعديلها وحذفها للمدير فقط.');
+};
 
 const pct = (v, label) => {
   const n = Number(v) || 0;
@@ -30,6 +36,7 @@ export function registerInsurance(router, db) {
   router.get('/api/insurance/companies', companies);
 
   router.post('/api/insurance/companies', async ({ req }) => {
+    adminOnly();
     const b = await readJson(req);
     const name = String(b.name ?? '').trim();
     if (!name) throw bad('اكتب اسم شركة التأمين', 'name');
@@ -41,14 +48,44 @@ export function registerInsurance(router, db) {
   });
 
   router.put('/api/insurance/companies/:id', async ({ req, params }) => {
+    adminOnly();
     const id = intParam(params.id);
     const b = await readJson(req);
     const name = String(b.name ?? '').trim();
     if (!name) throw bad('اكتب اسم شركة التأمين', 'name');
     if (one('SELECT 1 FROM insurance_companies WHERE name = ? COLLATE NOCASE AND id <> ?', name, id)) throw bad('الاسم مستخدم لشركة أخرى', 'name');
-    const r = db.prepare('UPDATE insurance_companies SET name = ?, phone = ?, notes = ?, is_active = ? WHERE id = ?').run(name, String(b.phone ?? '').trim() || null, String(b.notes ?? '').trim() || null, b.is_active === false ? 0 : 1, id);
-    if (!r.changes) throw notFound('الشركة غير موجودة');
+    const before = one('SELECT name FROM insurance_companies WHERE id = ?', id);
+    if (!before) throw notFound('الشركة غير موجودة');
+    tx(db, () => {
+      db.prepare('UPDATE insurance_companies SET name = ?, phone = ?, notes = ?, is_active = ? WHERE id = ?').run(name, String(b.phone ?? '').trim() || null, String(b.notes ?? '').trim() || null, b.is_active === false ? 0 : 1, id);
+      // تغيير الاسم ينتقل إلى الفواتير والسندات والرصيد المنقول حتى تبقى ذمة الشركة باسمها الجديد.
+      if (before.name !== name) {
+        const old = before.name.toLowerCase();
+        db.prepare('UPDATE documents SET party_name = ? WHERE insurance_company_id = ? OR lower(party_name) = ?').run(name, id, old);
+        db.prepare("UPDATE cash_vouchers SET party_name = ? WHERE kind = 'customer' AND lower(party_name) = ?").run(name, old);
+        db.prepare("UPDATE account_openings SET party_name = ? WHERE kind = 'customer' AND lower(party_name) = ?").run(name, old);
+        db.prepare('UPDATE parties SET name = ? WHERE lower(name) = ?').run(name, old);
+        audit(db, { entity: 'insurance_companies', entityId: id, action: 'rename', before: { name: before.name }, after: { name } });
+      }
+    });
     return companies().find((c) => c.id === id);
+  });
+
+  router.delete('/api/insurance/companies/:id', ({ params }) => {
+    adminOnly();
+    const id = intParam(params.id);
+    const c = companies().find((x) => x.id === id);
+    if (!c) throw notFound('الشركة غير موجودة');
+    const used = one('SELECT (SELECT COUNT(*) FROM documents WHERE insurance_company_id = ?) AS docs, (SELECT COUNT(*) FROM insurance_claims WHERE company_id = ?) AS claims, (SELECT COUNT(*) FROM patients WHERE company_id = ?) AS patients', id, id, id);
+    if (used.docs || used.claims) throw bad(`لا تُحذف «${c.name}»: عليها ${used.docs} فاتورة و${used.claims} مطالبة. أوقفها بدلاً من الحذف فتختفي من البيع وتبقى حساباتها.`);
+    if (c.balance_fils) throw bad(`لا تُحذف «${c.name}»: عليها ذمة غير مسدَّدة. أوقفها بدلاً من الحذف.`);
+    if (used.patients) throw bad(`لا تُحذف «${c.name}»: ${used.patients} مريض مسجَّل عليها. انقلهم إلى شركة أخرى أولاً.`);
+    tx(db, () => {
+      db.prepare('DELETE FROM insurance_classes WHERE company_id = ?').run(id);
+      db.prepare('DELETE FROM insurance_companies WHERE id = ?').run(id);
+      audit(db, { entity: 'insurance_companies', entityId: id, action: 'delete', before: { name: c.name } });
+    });
+    return { ok: true };
   });
 
   router.post('/api/insurance/companies/:id/classes', async ({ req, params }) => {
