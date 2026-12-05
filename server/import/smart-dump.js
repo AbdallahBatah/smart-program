@@ -8,7 +8,7 @@ import { stockText } from '../routes/items.js';
 const TABLES = [
   'ITEMS', 'ITEMCODE', 'GENERICS', 'ACCOUNTS', 'ACCOUNTDETAILS', 'USERS',
   'S_INVOICES', 'SALE', 'P_INVOICES', 'PURCHASE', 'I_INVOICES', 'INPUT',
-  'O_INVOICES', 'OUTPUT', 'RS_INVOICES', 'RSALES', 'RP_INVOICES', 'RPURCHASE', 'PAYMENT', 'RECEIPT',
+  'O_INVOICES', 'OUTPUT', 'RS_INVOICES', 'RSALES', 'RP_INVOICES', 'RPURCHASE', 'PAYMENT', 'RECEIPT', 'JSONRESPONSE',
 ];
 
 // [النوع في النظام الجديد، جدول الرؤوس، جدول السطور، أثر الكمية على المخزون]
@@ -98,6 +98,8 @@ export function prepareSmartDump(buffer) {
   const generics = new Map(rows('GENERICS').map((g) => [g.ORDERNO, clean(g.GENERICNAME)]));
   const accounts = new Map(rows('ACCOUNTS').map((a) => [a.ORDERNO, clean(a.ACCOUNTNAME)]));
   // حسابات شركات التأمين (النوع 7): فاتورتها ذمم على الشركة، واسم المريض يُحفظ في الملاحظات.
+  // ما رحّله Smart إلى نظام الفوترة الوطني (جدول ردود الفوترة): يُعلَّم مرحَّلاً حتى لا يُرسل ثانية.
+  const submitted = new Map(rows('JSONRESPONSE').filter((r) => (clean(r.INVSTATE) === 'SUBMITTED' || clean(r.QRCODE)) && r.INVORDERS).map((r) => [String(r.INVORDERS), clean(r.QRCODE) || null]));
   const insurers = new Set(rows('ACCOUNTS').filter((a) => Number(a.ACCOUNTTYPE) === 7).map((a) => a.ORDERNO));
   const users = new Map(rows('USERS').map((u) => [u.ORDERNO, clean(u.USERNAME)]));
 
@@ -183,6 +185,7 @@ export function prepareSmartDump(buffer) {
       const name = clean(head.ACCOUNTSNAME) || accounts.get(head.ACCOUNTORDERS) || '';
       documents.push({
         type, seq: head.AUTONO || 0, old_no: head.ORDERNO, legacy_ref: head.ORDERS,
+        einv: isSaleSide && submitted.has(String(head.ORDERS)) ? { qr: submitted.get(String(head.ORDERS)) } : null,
         doc_date: day(head.INVOICEDATE), doc_time: clean(head.INVTIME) || null,
         supplier: isSaleSide ? null : name || null,
         party_name: isSaleSide ? (insurers.has(head.ACCOUNTORDERS) ? accounts.get(head.ACCOUNTORDERS) || name : clean(head.PATIENTNAME) || name) || null : null,
@@ -293,6 +296,7 @@ export function applySmartDump(db, prepared, { user = 'استيراد' } = {}) {
        gross_fils, net_fils, tax_pct, tax_fils, total_fils, cost_fils)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     const insertPayment = db.prepare('INSERT INTO document_payments (document_id, method, amount_fils) VALUES (?, ?, ?)');
+    const markSent = db.prepare("UPDATE documents SET einv_status = 'SUBMITTED', einv_qr = ? WHERE id = ?");
     const usedNumbers = new Set();
     const maxSeq = {};
     for (const d of prepared.documents) {
@@ -306,6 +310,7 @@ export function applySmartDump(db, prepared, { user = 'استيراد' } = {}) {
         d.type, number, d.seq, d.doc_date, d.doc_time, lookup('suppliers', d.supplier), d.party_name, d.ref_no, d.pay_mode,
         d.gross_fils, d.invoice_discount_fils, d.net_fils, d.tax_fils, d.total_fils, d.cost_fils, d.notes, d.user_name, d.legacy_ref
       ).lastInsertRowid);
+      if (d.einv) markSent.run(d.einv.qr, id);
       d.lines.forEach((l, i) => insertLine.run(
         id, i + 1, l.item.id, l.expiry, l.qty_base, l.bonus_base, stockText(l.qty_base, l.item.per_box), l.price_fils, l.unit_price_fils,
         l.sale_fils, l.discount_pct, l.total_fils, l.total_fils, l.tax_pct, l.tax_fils, l.total_fils, l.cost_fils
