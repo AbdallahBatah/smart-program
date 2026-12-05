@@ -43,6 +43,7 @@ export function requiredPermission(method, path) {
   if (path.startsWith('/api/sync-client')) return 'users';
   if (path.startsWith('/api/parties')) return write ? 'definitions' : null;
   if (path.startsWith('/api/reports') || path.startsWith('/api/dashboard')) return 'reports';
+  if (path.startsWith('/api/ai/settings')) return 'users';
   if (path.startsWith('/api/ai')) return 'ai';
   return null;
 }

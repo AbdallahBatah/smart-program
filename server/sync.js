@@ -14,7 +14,7 @@ export const SYNC_TABLES = ['settings', 'tax_rates', 'categories', 'shelves', 's
 const PKS = { settings: ['key'], accounts: ['code'], item_alternatives: ['item_id', 'alt_item_id'] };
 const pkOf = (t) => PKS[t] || ['id'];
 // إعدادات لا تغادر جهازها: حالة المزامنة ومفتاحها، وصندوق الوارد، والمفتاح السري للفوترة.
-const LOCAL_SETTING = (key) => /^(sync_|inbox:)/.test(key) || key === 'jofotara_secret';
+const LOCAL_SETTING = (key) => /^(sync_|inbox:)/.test(key) || key === 'jofotara_secret' || key === 'ai_key';
 const NAME = /^[a-z_][a-z0-9_]*$/;
 const now = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 // ما يُسمح للمحاسب بإدخاله من الخادم: سندات القبض والصرف وتصنيفاتها، القيود والحسابات، الأرصدة الافتتاحية، الشيكات.
@@ -193,14 +193,16 @@ export function createSyncClient(db, { getPort, internalToken, fetchImpl = fetch
       const pk = pkOf(t);
       let offset = 0;
       for (;;) {
-        const rows = db.prepare(`SELECT * FROM ${t} ORDER BY ${pk.join(', ')} LIMIT ${CHUNK} OFFSET ${offset}`).all().map((r) => cols.map((c) => r[c]));
-        if (!rows.length && offset) break;
+        const batch = db.prepare(`SELECT * FROM ${t} ORDER BY ${pk.join(', ')} LIMIT ${CHUNK} OFFSET ${offset}`).all();
+        // الإعدادات المحلية (المفاتيح وحالة المزامنة) لا تغادر الجهاز.
+        const rows = batch.filter((r) => t !== 'settings' || !LOCAL_SETTING(String(r.key))).map((r) => cols.map((c) => r[c]));
+        if (!batch.length && offset) break;
         const r = await call('/api/sync/push', { method: 'POST', body: { reset: first, upserts: rows.length ? [{ t, cols, rows }] : [] } });
         if (r.errors?.length) log(`مزامنة ${t}: ${r.errors[0]}`);
         first = false;
         sent += rows.length;
-        offset += rows.length;
-        if (rows.length < CHUNK) break;
+        offset += batch.length;
+        if (batch.length < CHUNK) break;
       }
     }
     const done = await call('/api/sync/push', { method: 'POST', body: { done: true } });
@@ -223,6 +225,7 @@ export function createSyncClient(db, { getPort, internalToken, fetchImpl = fetch
       const gone = [];
       for (const c of mine) {
         const values = JSON.parse(c.pk);
+        if (t === 'settings' && LOCAL_SETTING(String(values[0]))) continue;
         const row = find.get(...values);
         if (row) rows.push(cols.map((k) => row[k])); else gone.push(values);
       }
