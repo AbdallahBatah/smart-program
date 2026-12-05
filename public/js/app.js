@@ -21,7 +21,7 @@ import { printDocument } from './print.js';
 import { money, formatDate, confirmDialog } from './ui.js';
 
 // الصلاحية المطلوبة لكل شاشة.
-const ROUTE_PERM = { assistant: 'reports', sales: 'sales', purchases: 'purchases', returns: 'returns', cash: 'cash', accounts: 'cash', insurance: 'insurance', accounting: 'accounting', stocktake: 'stocktake', reports: 'reports' };
+const ROUTE_PERM = { assistant: 'ai', sales: 'sales', purchases: 'purchases', returns: 'returns', cash: 'cash', accounts: 'cash', insurance: 'insurance', accounting: 'accounting', stocktake: 'stocktake', reports: 'reports' };
 import { openHelp } from './help.js';
 import { api } from './api.js';
 import { notifications, onNotification } from './ui.js';

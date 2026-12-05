@@ -454,6 +454,8 @@ export function registerDocuments(router, db) {
     const offset = Math.max(0, Number(query.get('offset')) || 0);
     const from = `FROM documents d LEFT JOIN suppliers s ON s.id = d.supplier_id WHERE ${where.join(' AND ')}`;
     const totals = db.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(d.total_fils), 0) AS total_fils ${from}`).get(args);
+    // المجموع لكل نوع مستند ضمن الفلتر نفسه (لا يُخلط البيع بالمرتجع والمشتريات).
+    const byType = db.prepare(`SELECT d.type AS type, COUNT(*) AS count, COALESCE(SUM(d.total_fils), 0) AS total_fils ${from} GROUP BY d.type ORDER BY d.type`).all(args);
     const rows = db
       .prepare(
         `SELECT d.id, d.type, d.number, d.doc_date, d.created_at, d.ref_no, d.pay_mode, d.party_name, d.total_fils, d.tax_fils, d.cost_fils,
@@ -463,7 +465,7 @@ export function registerDocuments(router, db) {
       )
       .all(args)
       .map((r) => ({ ...r, type_label: TYPE_LABEL[r.type] }));
-    return { ...totals, limit, offset, rows, restricted };
+    return { ...totals, limit, offset, rows, restricted, by_type: byType.map((t) => ({ ...t, type_label: TYPE_LABEL[t.type] || t.type })) };
   });
 
   // ملخص مبيعات اليوم لشاشة البيع.

@@ -31,11 +31,17 @@ export function itemPicker({ placeholder, onPick }) {
     if (!rows.length) {
       setChildren(list, h('li', { class: 'empty-row' }, 'لا مواد مطابقة. تأكد من الكود أو عرّف المادة من شاشة المواد.'));
     } else {
-      setChildren(list, ...rows.map((r, i) =>
-        h('li', { class: i === active ? 'active' : '', onmousedown: (e) => { e.preventDefault(); pick(r.id); } },
-          h('span', { class: 'grow ltr' }, r.name),
-          h('span', { class: 'muted num' }, `رصيد ${r.stock_text}`),
-          h('b', { class: 'num' }, money(r.sale_fils)))));
+      // انتهاء قريب (خلال 90 يوماً) أو منتهٍ: بالأحمر.
+      const soon = new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);
+      const expiry = (r) => (r.nearest_expiry ? h('span', { class: `num ${r.nearest_expiry <= soon ? 'exp-bad' : 'muted'}` }, `${r.nearest_expiry.slice(8)}/${r.nearest_expiry.slice(5, 7)}/${r.nearest_expiry.slice(0, 4)}`) : h('span', { class: 'muted' }, '—'));
+      setChildren(list,
+        h('li', { class: 'head' }, h('span', {}, 'المادة'), h('span', {}, 'الرصيد'), h('span', {}, 'سعر الجمهور'), h('span', {}, 'أقرب انتهاء')),
+        ...rows.map((r, i) =>
+          h('li', { class: i === active ? 'active' : '', onmousedown: (e) => { e.preventDefault(); pick(r.id); } },
+            h('span', { class: 'ltr name' }, r.name),
+            h('span', { class: `num ${r.qty_base > 0 ? '' : 'exp-bad'}` }, r.stock_text || '0'),
+            h('b', { class: 'num' }, money(r.sale_fils)),
+            expiry(r))));
     }
     list.hidden = false;
   }

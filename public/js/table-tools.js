@@ -64,7 +64,8 @@ export function enableTableTools() {
     if (!table || SKIP(table)) return;
     sortBy(table, th);
   });
-  const scan = () => { for (const table of document.querySelectorAll('table:not([data-tools])')) if (!SKIP(table)) addFilter(table); };
+  // كل جدول قابل للترتيب يُعلَّم ليظهر سهمان بجانب عنوان كل عمود.
+  const scan = () => { for (const table of document.querySelectorAll('table:not([data-tools])')) if (!SKIP(table)) { table.dataset.sortable = '1'; addFilter(table); } };
   let timer = null;
   new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(scan, 120); }).observe(document.body, { childList: true, subtree: true });
   scan();

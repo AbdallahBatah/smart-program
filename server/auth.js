@@ -43,7 +43,9 @@ export function requiredPermission(method, path) {
   if (path.startsWith('/api/accounting')) return 'accounting';
   if (path.startsWith('/api/sync-client')) return 'users';
   if (path.startsWith('/api/parties')) return write ? 'definitions' : null;
-  if (path.startsWith('/api/reports') || path.startsWith('/api/dashboard')) return 'reports';
+  // لوحة المساعد الذكي لمن يملك صلاحية المساعد؛ الأرباح والكلف ومبيعات الورديات الأخرى تُحجب داخلها حسب الصلاحية.
+  if (path.startsWith('/api/dashboard')) return 'ai';
+  if (path.startsWith('/api/reports')) return 'reports';
   if (path.startsWith('/api/ai/settings')) return 'users';
   if (path.startsWith('/api/ai')) return 'ai';
   return null;
@@ -96,7 +98,7 @@ export function createAuth(db, env = process.env, { internalToken = null } = {})
     const need = requiredPermission(method, path);
     if (need && !user.permissions.includes(need)) throw new HttpError(403, `لا تملك صلاحية «${PERMISSIONS[need]}». راجع المدير.`);
     // التقارير ولوحة المؤشرات والمحاسبة تعرض مبيعات كل الفترات، فتحتاج صلاحية «كل الورديات» أيضاً.
-    if (/^\/api\/(reports|dashboard|accounting)/.test(path) && user.role !== 'admin' && !user.permissions.includes('all_shifts')) {
+    if (/^\/api\/(reports|accounting)/.test(path) && user.role !== 'admin' && !user.permissions.includes('all_shifts')) {
       throw new HttpError(403, `هذه الشاشة تعرض مبيعات كل الورديات وتحتاج صلاحية «${PERMISSIONS.all_shifts}». راجع المدير.`);
     }
     return user;

@@ -197,7 +197,11 @@ export function documentList(container, { types }) {
           showParty ? h('td', { class: 'num hide-sm' }, r.ref_no || '') : null,
           h('td', {}, PAY_LABEL[r.pay_mode] || r.pay_mode),
           h('td', { class: 'end num hide-sm' }, r.line_count),
-          h('td', { class: 'end num' }, h('b', {}, money(r.total_fils))))))));
+          h('td', { class: 'end num' }, h('b', {}, money(r.total_fils)))))),
+        // المجاميع على كل نتائج الفلتر الحالي (لا الصفحة المعروضة فقط)، مفصّلة حسب نوع المستند.
+        h('tfoot', {},
+          res.total > res.rows.length ? h('tr', {}, h('td', { colSpan: showParty ? 7 : 6 }, `مجموع الصفحة المعروضة (${res.rows.length} مستنداً)`), h('td', { class: 'end num' }, money(res.rows.reduce((n, r) => n + r.total_fils, 0)))) : null,
+          ...(res.by_type || []).map((t) => h('tr', { class: 'sum' }, h('td', { colSpan: showParty ? 7 : 6 }, `مجموع ${t.type_label} في الفلتر (${t.count.toLocaleString('en')} مستنداً)`), h('td', { class: 'end num' }, h('b', {}, money(t.total_fils))))))));
     }
     const shown = Math.min(res.total, state.offset + PAGE);
     pager.hidden = res.total <= PAGE;

@@ -648,9 +648,11 @@ dialog.ask { border: 0; border-radius: 14px; box-shadow: 0 20px 60px rgba(7, 46,
 .barlist-fill { height: 100%; border-radius: 6px; }
 
 /* ---------- ترتيب وفلترة الجداول ---------- */
-table:not(.lines):not([data-plain]) thead th { cursor: pointer; user-select: none; }
-thead th[aria-sort]::after { content: ' ▲'; font-size: 9px; opacity: .7; }
-thead th[aria-sort='descending']::after { content: ' ▼'; }
+table[data-sortable] thead th { cursor: pointer; user-select: none; white-space: nowrap; }
+table[data-sortable] thead th:not(:empty)::after { content: '▲▼'; display: inline-block; margin-inline-start: 5px; font-size: 7px; letter-spacing: -1px; opacity: .35; vertical-align: middle; writing-mode: vertical-rl; text-orientation: upright; line-height: 1; }
+table[data-sortable] thead th:hover::after { opacity: .7; }
+table[data-sortable] thead th[aria-sort='ascending']::after { content: '▲'; font-size: 10px; opacity: 1; color: var(--green); writing-mode: horizontal-tb; }
+table[data-sortable] thead th[aria-sort='descending']::after { content: '▼'; font-size: 10px; opacity: 1; color: var(--green); writing-mode: horizontal-tb; }
 .table-tools { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
 .table-filter { max-width: 340px; padding: 6px 10px; font-size: 13px; }
 @media print { .table-tools { display: none; } }
@@ -683,3 +685,14 @@ thead th[aria-sort='descending']::after { content: ' ▼'; }
 /* ---------- نسخة المتابعة ---------- */
 .mirror-bar { background: #1e3a8a; color: #fff; padding: 8px 14px; display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; font-size: 13px; }
 .mirror-bar .muted-light { opacity: .8; flex: 1; min-width: 200px; }
+
+/* ---------- قائمة البحث عن المادة كجدول ---------- */
+.picker-list li { display: grid; grid-template-columns: minmax(0, 1fr) 110px 100px 110px; align-items: baseline; gap: 10px; }
+.picker-list li.head { font-size: 12px; color: var(--muted); cursor: default; border-bottom: 1px solid #e2e8e6; border-radius: 0; position: sticky; top: 0; background: var(--surface); }
+.picker-list li.head:hover { background: var(--surface); }
+.picker-list li > :not(:first-child) { text-align: end; }
+.picker-list li .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-list li.empty-row { display: block; }
+.exp-bad { color: #b42318; font-weight: 700; }
+tfoot tr.sum td { background: #f1f6f4; font-weight: 700; border-top: 2px solid #10231f; }
+@media (max-width: 700px) { .picker-list li { grid-template-columns: minmax(0, 1fr) 70px 80px 90px; gap: 6px; font-size: 13px; } }

@@ -23,13 +23,13 @@ function modal(title, width, ...children) {
 // ---------- البحث السريع عن مادة أو فاتورة ----------
 const ITEM_FIELDS = [['name', 'اسم المادة'], ['code', 'الرمز أو الباركود'], ['supplier', 'المورد / الوكيل'], ['group', 'المجموعة'], ['scientific', 'الاسم العلمي'], ['location', 'الموقع']];
 const DOC_FIELDS = [['number', 'رقم الفاتورة'], ['date', 'تاريخ الفاتورة'], ['ref', 'رقم السند'], ['party', 'اسم العميل'], ['form', 'رقم النموذج'], ['user', 'اسم المستخدم'], ['total', 'المجموع النهائي']];
-export function openQuickSearch({ onItem = null, kind: startKind = 'item' } = {}) {
+export function openQuickSearch({ onItem = null, kind: startKind = 'item', title = 'بحث سريع' } = {}) {
   const state = { kind: startKind, field: startKind === 'item' ? 'name' : 'number' };
   const q = h('input', { type: 'search', autocomplete: 'off', placeholder: 'اكتب ثم Enter' });
   const fields = h('div', { class: 'qs-fields' });
   const out = h('div', { style: 'max-height:52vh;overflow:auto;margin-top:10px' });
   const tabs = h('div', { class: 'qs-tabs' });
-  const dialog = modal('بحث سريع', 980, tabs, h('div', { class: 'qs' }, fields, h('div', { class: 'qs-main' }, h('div', { class: 'with-add' }, q, h('button', { class: 'btn primary', type: 'button', onclick: () => run() }, 'بحث')), out)));
+  const dialog = modal(title, 980, tabs, h('div', { class: 'qs' }, fields, h('div', { class: 'qs-main' }, h('div', { class: 'with-add' }, q, h('button', { class: 'btn primary', type: 'button', onclick: () => run() }, 'بحث')), out)));
   function drawChoices() {
     setChildren(tabs, ...[['item', 'البحث عن مادة'], ['invoice', 'البحث عن فاتورة']].map(([k, label]) =>
       h('button', { type: 'button', class: `btn ${state.kind === k ? 'primary' : ''}`, onclick: () => { state.kind = k; state.field = k === 'item' ? 'name' : 'number'; q.type = 'search'; q.value = ''; drawChoices(); setChildren(out); q.focus(); } }, label)));
@@ -46,7 +46,7 @@ export function openQuickSearch({ onItem = null, kind: startKind = 'item' } = {}
         ? h('table', { class: 'mini' },
             h('thead', {}, h('tr', {}, h('th', {}, 'المادة'), h('th', {}, 'الرمز'), h('th', {}, 'الاسم العلمي'), h('th', {}, 'المورد'), h('th', {}, 'المجموعة'), h('th', {}, 'الموقع'), h('th', { class: 'end' }, 'السعر'), h('th', { class: 'end' }, 'الرصيد'), h('th', {}, ''))),
             h('tbody', {}, ...r.rows.map((row) => h('tr', {},
-              h('td', { class: 'ltr' }, onItem ? h('button', { class: 'link ltr', type: 'button', title: 'إضافة إلى الفاتورة', onclick: () => { dialog.close(); onItem(row); } }, row.name) : row.name),
+              h('td', { class: 'ltr' }, onItem ? h('button', { class: 'link ltr', type: 'button', title: 'اختيار هذه المادة', onclick: () => { dialog.close(); onItem(row); } }, row.name) : row.name),
               h('td', { class: 'num' }, row.code || ''), h('td', { class: 'ltr' }, row.scientific || ''), h('td', {}, row.supplier || ''), h('td', {}, row.category || ''), h('td', {}, row.shelf || ''),
               h('td', { class: 'end num' }, money(row.sale_fils)), h('td', { class: 'end num' }, boxes(row.boxes)),
               h('td', {}, h('button', { class: 'btn small', type: 'button', onclick: () => openMovements(row) }, 'الحركة'))))))

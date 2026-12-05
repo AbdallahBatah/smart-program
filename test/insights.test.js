@@ -158,3 +158,29 @@ test('استعلامات الشاشات الجديدة تُترجم إلى Postg
     }
   } finally { await new Promise((r) => server.close(r)); }
 });
+
+test('المساعد الذكي يظهر للصيدلاني بلا أرباح ولا مجاميع ورديات، وكشف الفواتير يعطي مجموع الفلتر', async () => {
+  const { call, sell, close } = await start();
+  try {
+    await sell();
+    await sell({ payments: [{ method: 'credit', amount_fils: 3480 }], party_name: 'سعاد' });
+    const cookieOf = (r) => r.headers.get('set-cookie').split(';')[0];
+    const admin = cookieOf(await call('POST', '/api/setup', { username: 'admin', name: 'مدير', password: 'secret12' }));
+    await call('POST', '/api/users', { username: 'ph1', name: 'صيدلاني', password: 'secret12', role: 'cashier', permissions: ['sales', 'ai'] }, admin);
+    const ph = cookieOf(await call('POST', '/api/login', { username: 'ph1', password: 'secret12' }));
+    const full = (await call('GET', '/api/dashboard', null, admin)).body;
+    assert.ok(full.today.profit_fils !== undefined && full.stock.cost_fils !== undefined);
+    const limited = await call('GET', '/api/dashboard', null, ph);
+    assert.equal(limited.status, 200);
+    const text = JSON.stringify(limited.body);
+    assert.ok(!/profit_fils|cost_fils|cost_value_fils/.test(text), 'لا ربح ولا كلفة');
+    assert.equal(limited.body.today, null);
+    assert.ok(Array.isArray(limited.body.near_expiry) && Array.isArray(limited.body.shortages));
+    assert.equal((await call('GET', '/api/reports', null, ph)).status, 403);
+    // مجموع الفلتر حسب النوع
+    const list = (await call('GET', '/api/documents?type=sale,purchase', null, admin)).body;
+    assert.deepEqual(list.by_type.map((t) => [t.type, t.count]), [['purchase', 1], ['sale', 2]]);
+    const one = (await call('GET', `/api/documents?type=sale&party=${encodeURIComponent('سعاد')}`, null, admin)).body;
+    assert.deepEqual(one.by_type.map((t) => [t.count, t.total_fils]), [[1, 3480]]);
+  } finally { await close(); }
+});

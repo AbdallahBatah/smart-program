@@ -4,6 +4,8 @@
 // لا يُرسل إلى النموذج اسم مريض ولا بيانات شخصية: أسماء المواد والأرقام فقط.
 import { bad, readJson } from '../http.js';
 import { getSetting, setSetting } from '../db.js';
+import { canSeeCost } from '../context.js';
+import { seesAllShifts } from '../shift.js';
 import { DOC_TAX } from './reports.js';
 import { LINE_NET } from './insights.js';
 import { aiConfig, aiEnabled, callGemini, jsonOf, runWithTools } from '../ai.js';
@@ -120,13 +122,30 @@ export function registerAi(router, db, baseOpts = {}) {
     const expired = expiredStock(8);
     const expiredTotal = one(`SELECT COUNT(*) AS lots, COALESCE(SUM(CAST(ROUND(l.qty_base * 1.0 / ${PER_BOX} * l.cost_fils) AS INTEGER)), 0) AS cost_fils
        FROM lots l JOIN items i ON i.id = l.item_id WHERE l.qty_base > 0 AND l.expiry < ?`, now);
-    return {
+    const out = {
       date: now, ai_enabled: aiEnabled(opts.env),
       today: salesSummary(now, now), month: salesSummary(monthStart, now), days,
       period: custom ? salesSummary(from, to) : null, from, to,
       top_items: topItems(custom ? from : daysFromNow(-29), to, topLimit), stock,
       near_expiry: near, near_expiry_total: nearTotal, expired, expired_total: expiredTotal, shortages: shortages(8),
     };
+    // بلا صلاحية «رؤية الكلفة والربح»: تُحذف الأرباح والكلف وقيم المخزون بالكلفة.
+    const cost = canSeeCost();
+    if (!cost) {
+      for (const s of [out.today, out.month, out.period]) if (s) { delete s.profit_fils; delete s.cost_fils; delete s.net_fils; }
+      delete out.stock.cost_fils;
+      for (const list of [out.near_expiry, out.expired]) for (const r of list) delete r.cost_value_fils;
+      delete out.near_expiry_total.cost_fils;
+      delete out.expired_total.cost_fils;
+    }
+    // بلا صلاحية «كل الورديات»: لا مجاميع مبيعات لليوم والشهر والفترة ولا رسمها. تبقى التنبيهات والمواد.
+    const everyShift = seesAllShifts();
+    if (!everyShift) {
+      out.today = null; out.month = null; out.period = null; out.days = [];
+      for (const r of out.top_items) delete r.total_fils;
+    }
+    out.can = { cost, all_shifts: everyShift };
+    return out;
   });
 
   router.get('/api/ai/status', () => ({ enabled: aiEnabled(opts.env), model: aiConfig(opts.env).model }));

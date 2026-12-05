@@ -1,3 +1,5 @@
+import { openItemCard } from './item-card.js';
+import { can } from '../auth-ui.js';
 import { scanSummary } from '../gs1.js';
 import { api, lookups, refreshLookups } from '../api.js';
 import { h, money, toast, confirmDialog, promptDialog, setChildren, crudToolbar } from '../ui.js';
@@ -303,7 +305,16 @@ export async function purchasesPage(view) {
             } }, label)))),
       h('section', { class: 'card' }, headFields),
       h('section', { class: 'card' },
-        h('div', { style: 'margin-bottom:10px' }, picker.el),
+        h('div', { class: 'with-add', style: 'margin-bottom:10px' }, picker.el,
+          // مادة غير معرَّفة أثناء إدخال الفاتورة: تُعرَّف بطاقتها هنا وتُضاف إلى الفاتورة مباشرة.
+          can('items_edit') ? h('button', { class: 'btn', type: 'button', title: 'المادة غير موجودة؟ عرّف بطاقتها الآن وتُضاف إلى الفاتورة', onclick: () => {
+            let added = false;
+            openItemCard(null, { onSaved: async (saved) => {
+              if (!saved?.id || added) return;
+              added = true;
+              try { addLine(await api.get(`/api/items/${saved.id}`)); toast(`عُرّفت المادة ${saved.name} وأُضيفت إلى الفاتورة.`); } catch (err) { toast(err.message, 'error'); }
+            } });
+          } }, 'تعريف مادة') : null),
         h('div', { style: 'overflow:auto' }, h('table', { class: 'lines' },
           h('thead', {}, h('tr', {},
             h('th', {}, 'المادة'), h('th', {}, 'الكمية'), h('th', {}, 'بونص'), h('th', {}, 'سعر الشراء'), h('th', {}, 'خصم %'),

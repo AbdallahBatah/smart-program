@@ -613,6 +613,7 @@ export async function salesPage(view) {
     h('div', { class: 'crud-bar' }, crud.el,
       h('button', { class: 'btn', type: 'button', title: 'بحث عن مادة أو فاتورة بأي حقل', onclick: () => openQuickSearch({ onItem: addFromSearch }) }, 'بحث سريع', h('kbd', {}, 'F3')),
       h('button', { class: 'btn', type: 'button', title: 'ملخص حركات الصندوق للوردية: نقدي وذمم وبطاقة وكليك', onclick: () => openCashSummary() }, 'ملخص الصندوق', h('kbd', {}, 'F4')),
+      h('button', { class: 'btn', type: 'button', title: 'كشف حركة مادة: ابحث عن المادة ثم اضغط اسمها لترى مبيعاتها وتواريخها وباقي حركاتها', onclick: () => openQuickSearch({ onItem: (row) => openMovements(row), title: 'حركة مادة: ابحث ثم اضغط اسم المادة' }) }, 'حركة مادة'),
       editingNote),
     tabBar,
     h('div', { class: 'pos' },
