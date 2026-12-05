@@ -118,3 +118,47 @@ test('قواعد الإرسال: زر «إرسال حسب القواعد» ير�
     assert.equal(sent.length, 2);
   } finally { await close(); }
 });
+
+test('شاشة الفوترة: الترحيل بالجملة حسب التاريخ وطريقة الدفع، يستثني الذمم والمرحَّل من Smart، ويوزّع خصم فاتورة الأرشيف', async () => {
+  const { db, call, sent, sale, close } = await start([OK(), OK(), OK()]);
+  try {
+    await call('PUT', '/api/jofotara/settings', { client_id: 'cid', secret: 'top-secret', income_source: '16683693', tin: '12345678', name: 'صيدلية عين كارم' });
+    const cash = (await sale()).body;
+    const card = (await sale({ payments: [{ method: 'card', amount_fils: cash.total_fils }] })).body;
+    const credit = (await sale({ payments: [{ method: 'credit', amount_fils: cash.total_fils }], party_name: 'زبون ذمم' })).body;
+    const day = db.prepare('SELECT doc_date FROM documents WHERE id = ?').get(cash.id).doc_date;
+    // فاتورتان من الأرشيف: واحدة رحّلها Smart، وأخرى لم تُرحَّل وعليها خصم فاتورة غير موزَّع على السطور.
+    const legacy = (number, total, status) => {
+      const id = Number(db.prepare(`INSERT INTO documents (type, number, seq, doc_date, pay_mode, gross_fils, invoice_discount_fils, net_fils, tax_fils, total_fils, cost_fils, legacy, legacy_ref, einv_status)
+        VALUES ('sale', ?, 0, ?, 'cash', 3000, ?, ?, 0, ?, 0, 1, ?, ?)`).run(number, day, 3000 - total, total, total, number, status).lastInsertRowid);
+      db.prepare(`INSERT INTO document_lines (document_id, line_no, item_id, qty_base, bonus_base, qty_text, price_fils, unit_price_fils, sale_fils, discount_pct, gross_fils, net_fils, tax_pct, tax_fils, total_fils, cost_fils)
+        VALUES (?, 1, 1, 1, 0, '1', 3000, 3000, 3000, 0, 3000, 3000, 4, 0, 3000, 0)`).run(id);
+      db.prepare("INSERT INTO document_payments (document_id, method, amount_fils) VALUES (?, 'cash', ?)").run(id, total);
+      return id;
+    };
+    legacy('SAL-OLD1', 3000, 'SUBMITTED');
+    const old2 = legacy('SAL-OLD2', 2700, null);
+
+    const q = `from=${day}&to=${day}&methods=cash,card,cliq,wallet,insurance`;
+    const p = (await call('GET', `/api/jofotara/batch?${q}`)).body;
+    assert.equal(p.summary.ready.count, 3); // نقدي + بطاقة + أرشيف غير مرحَّل
+    assert.equal(p.summary.excluded.count, 1); // الذمم
+    assert.equal(p.summary.smart.count, 1);
+    assert.equal(p.rows.some((r) => r.id === credit.id), false);
+
+    const r = (await call('POST', '/api/jofotara/batch', { from: day, to: day, methods: ['cash', 'card', 'cliq', 'wallet', 'insurance'] })).body;
+    assert.equal(r.sent, 3);
+    assert.equal(r.remaining, 0);
+    assert.equal(sent.length, 3);
+    const xmlOld = sent.map((s) => Buffer.from(s.body.invoice, 'base64').toString('utf8')).find((x) => x.includes('SAL-OLD2'));
+    assert.ok(xmlOld.includes('<cbc:PayableAmount currencyID="JO">2.700</cbc:PayableAmount>'));
+    assert.equal(db.prepare('SELECT einv_status FROM documents WHERE id = ?').get(old2).einv_status, 'SUBMITTED');
+    assert.equal(db.prepare('SELECT einv_status FROM documents WHERE id = ?').get(credit.id).einv_status, null);
+    // جولة ثانية: لا شيء يُرسل مرتين.
+    const again = (await call('POST', '/api/jofotara/batch', { from: day, to: day, methods: ['cash', 'card'] })).body;
+    assert.equal(again.tried, 0);
+    assert.equal((await call('GET', `/api/jofotara/batch?from=${day}&to=${day}&methods=cash`)).body.summary.sent.count, 2);
+    assert.equal(card.id > 0, true);
+    assert.equal((await call('GET', '/api/jofotara/batch?from=x&to=y&methods=cash')).status, 400);
+  } finally { await close(); }
+});

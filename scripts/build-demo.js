@@ -16,7 +16,7 @@ const modules = [
   ['scripts/demo-api.js', 'public/js/api.js'], ['public/js/qr.js'], ['public/js/jofotara-ui.js'], ['public/js/print.js'], ['public/js/help.js'], ['public/js/edit-bus.js'], ['public/js/icons.js'], ['public/js/auth-ui.js'], ['public/js/ai-tools.js'], ['public/js/barcode.js'], ['public/js/labels.js'],
   ['public/js/item-picker.js'], ['public/js/stock-tools.js'], ['public/js/pages/documents.js'], ['public/js/pages/item-tools.js'], ['public/js/chart.js'], ['public/js/table-tools.js'], ['public/js/insights-ui.js'],
   ['public/js/pages/item-card.js'], ['public/js/pages/items.js'], ['public/js/pages/definitions.js'],
-  ['public/js/pages/purchases.js'], ['public/js/pages/vouchers.js'], ['public/js/pages/sales.js'], ['public/js/pages/assistant.js'], ['public/js/pages/reports.js'], ['public/js/pages/stocktake.js'], ['public/js/pages/cash.js'], ['public/js/pages/accounts.js'], ['public/js/pages/insurance.js'], ['public/js/pages/accounting.js'], ['public/js/app.js'],
+  ['public/js/pages/purchases.js'], ['public/js/pages/vouchers.js'], ['public/js/pages/sales.js'], ['public/js/pages/assistant.js'], ['public/js/pages/reports.js'], ['public/js/pages/stocktake.js'], ['public/js/pages/cash.js'], ['public/js/pages/accounts.js'], ['public/js/pages/insurance.js'], ['public/js/pages/accounting.js'], ['public/js/pages/einvoice.js'], ['public/js/app.js'],
 ];
 
 // فحص الترتيب: كل ملف يجب أن يأتي بعد ما يستورده، وإلا تتعطل النسخة التجريبية عند التشغيل.

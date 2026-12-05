@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { getSetting, setSetting, tx } from '../db.js';
 import { bad, HttpError, notFound, intParam, readJson } from '../http.js';
-import { currentUserName } from '../context.js';
+import { currentUser, currentUserName } from '../context.js';
 
 const API_URL = 'https://backend.jofotara.gov.jo/core/invoices/';
 const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\r\n\t]+/g, ' ').trim();
@@ -140,7 +140,7 @@ export function registerJofotara(router, db, opts = {}) {
     let doc = one('SELECT * FROM documents WHERE id = ?', docId);
     if (!doc || doc.status !== 'posted') throw notFound('المستند غير موجود');
     if (!['sale', 'sale_return'].includes(doc.type)) throw bad('يُرسل إلى الفوترة فاتورة المبيعات ومرتجعها فقط.');
-    if (doc.legacy) throw bad('فواتير الأرشيف أُرسلت من البرنامج القديم ولا تُرسل ثانية.');
+    if (doc.legacy && ['SUBMITTED', 'ALREADY_SUBMITTED'].includes(doc.einv_status)) throw bad('هذه الفاتورة رُحّلت إلى الفوترة من برنامج Smart ولا تُرسل ثانية.');
     let original = null;
     if (doc.type === 'sale_return') {
       original = doc.source_document_id ? one('SELECT * FROM documents WHERE id = ?', doc.source_document_id) : null;
@@ -156,7 +156,11 @@ export function registerJofotara(router, db, opts = {}) {
       doc = one('SELECT * FROM documents WHERE id = ?', docId);
     }
     const rows = all('SELECT l.*, i.name AS item_name, i.strips_per_box, i.pills_per_strip FROM document_lines l JOIN items i ON i.id = l.item_id WHERE l.document_id = ? ORDER BY l.line_no', docId);
-    const lines = einvLines(rows.filter((r) => r.qty_base > 0 && r.total_fils > 0), c.zeroCategory);
+    let valued = rows.filter((r) => r.qty_base > 0 && r.total_fils > 0);
+    // فاتورة الأرشيف: خصم الفاتورة غير موزَّع على سطورها، فيُوزَّع بالنسبة حتى يساوي المجموع ما دفعه الزبون.
+    const lineSum = valued.reduce((s, r) => s + r.total_fils, 0);
+    if (doc.legacy && lineSum > 0 && doc.total_fils > 0 && lineSum !== doc.total_fils) valued = valued.map((r) => ({ ...r, total_fils: (r.total_fils * doc.total_fils) / lineSum }));
+    const lines = einvLines(valued, c.zeroCategory);
     if (!lines.length) throw bad('الفاتورة بلا سطور ذات قيمة.');
     return { c, doc, xml: buildInvoiceXml({ doc, lines, seller: c, original }) };
   }
@@ -206,6 +210,84 @@ export function registerJofotara(router, db, opts = {}) {
       }
     }
     return { tried: results.length, sent: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).slice(0, 10), remaining: eligible().length };
+  });
+
+  // ---------- شاشة الفوترة: ترحيل فواتير المبيعات بالجملة حسب التاريخ وطريقة الدفع والحساب (للمدير) ----------
+  const adminOnly = () => { const me = currentUser(); if (me && me.role !== 'admin') throw new HttpError(403, 'ترحيل الفواتير إلى الفوترة بالجملة للمدير فقط.'); };
+  const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+  const SENT = ['SUBMITTED', 'ALREADY_SUBMITTED'];
+  function batchFilter(src) {
+    const get = (k) => (typeof src.get === 'function' ? src.get(k) : src[k]);
+    const from = get('from'); const to = get('to');
+    if (!isDay(from) || !isDay(to)) throw bad('اختر التاريخ من وإلى');
+    if (from > to) throw bad('تاريخ البداية بعد تاريخ النهاية');
+    const raw = get('methods');
+    const methods = (Array.isArray(raw) ? raw : String(raw ?? '').split(',')).map((m) => String(m).trim()).filter((m) => METHODS.includes(m));
+    if (!methods.length) throw bad('اختر طريقة دفع واحدة على الأقل');
+    const flag = (k) => [true, 'true', '1', 1].includes(get(k));
+    return { from, to, methods, party: String(get('party') ?? '').trim(), returns: flag('returns') };
+  }
+  // كل مستندات الفترة مع حالتها: جاهزة، مرفوضة سابقاً، مرحَّلة من هنا، مرحَّلة من Smart، مستثناة بطريقة الدفع، بلا قيمة.
+  function batchDocs(f) {
+    const types = f.returns ? "('sale','sale_return')" : "('sale')";
+    const where = `d.type IN ${types} AND d.status = 'posted' AND d.doc_date BETWEEN ? AND ?${f.party ? ' AND lower(d.party_name) = ?' : ''}`;
+    const args = [f.from, f.to, ...(f.party ? [f.party.toLowerCase()] : [])];
+    const pays = new Map();
+    for (const p of all(`SELECT p.document_id AS id, p.method FROM document_payments p JOIN documents d ON d.id = p.document_id WHERE ${where}`, ...args)) {
+      if (!pays.has(p.id)) pays.set(p.id, new Set());
+      pays.get(p.id).add(p.method);
+    }
+    return all(`SELECT d.id, d.type, d.number, d.doc_date, d.party_name, d.pay_mode, d.total_fils, d.legacy, d.einv_status, d.einv_error
+                FROM documents d WHERE ${where} ORDER BY CASE d.type WHEN 'sale' THEN 0 ELSE 1 END, d.id`, ...args).map((d) => {
+      const used = pays.has(d.id) ? [...pays.get(d.id)] : [d.pay_mode];
+      const state = SENT.includes(d.einv_status) ? (d.legacy ? 'smart' : 'sent')
+        : d.total_fils <= 0 ? 'empty'
+          : !used.every((m) => f.methods.includes(m)) ? 'excluded'
+            : d.einv_status === 'NOT_SUBMITTED' ? 'failed' : 'ready';
+      return { ...d, methods: used, state };
+    });
+  }
+
+  router.get('/api/jofotara/batch', ({ query }) => {
+    adminOnly();
+    const f = batchFilter(query);
+    const docs = batchDocs(f);
+    const summary = {};
+    for (const s of ['ready', 'failed', 'sent', 'smart', 'excluded', 'empty']) summary[s] = { count: 0, total_fils: 0 };
+    for (const d of docs) { summary[d.state].count += 1; summary[d.state].total_fils += d.total_fils; }
+    const parties = all(`SELECT DISTINCT party_name AS name FROM documents WHERE type IN ('sale','sale_return') AND status = 'posted' AND doc_date BETWEEN ? AND ? AND party_name IS NOT NULL AND party_name <> '' ORDER BY 1 LIMIT 1000`, f.from, f.to).map((r) => r.name);
+    return { ready: ready(cfg()), summary, parties, rows: docs.filter((d) => d.state === 'ready' || d.state === 'failed').slice(0, 300) };
+  });
+
+  // يرحّل الدفعة التالية (حتى 25 فاتورة) بعد المؤشر. كل فاتورة تُجرَّب مرة واحدة في الجولة، والمرفوضة تبقى بسببها.
+  router.post('/api/jofotara/batch', async ({ req }) => {
+    adminOnly();
+    const b = await readJson(req);
+    const f = batchFilter(b);
+    if (!ready(cfg())) throw bad('أكمل بيانات الربط مع نظام الفوترة في التعريفات أولاً.');
+    const [rank, after] = String(b.cursor || '0:0').split(':').map(Number);
+    const order = (d) => [d.type === 'sale' ? 0 : 1, d.id];
+    const todo = batchDocs(f).filter((d) => (d.state === 'ready' || d.state === 'failed') && (order(d)[0] > rank || (order(d)[0] === rank && d.id > after)));
+    const chunk = todo.slice(0, Math.min(25, Math.max(1, Number(b.limit) || 25)));
+    const results = [];
+    let stop = null;
+    for (const d of chunk) {
+      try {
+        const r = await send(d.id);
+        results.push(r);
+        if (!r.ok && [401, 403].includes(r.http_status)) { stop = r.error; break; }
+      } catch (err) {
+        if (err.status === 502) { stop = err.message; break; }
+        // خلل في الفاتورة نفسها (بلا سطور، مرتجع غير مربوط): يُسجَّل سببه ويستمر الترحيل.
+        db.prepare("UPDATE documents SET einv_status = 'NOT_SUBMITTED', einv_error = ? WHERE id = ?").run(String(err.message).slice(0, 500), d.id);
+        results.push({ ok: false, id: d.id, number: d.number, error: err.message });
+      }
+    }
+    const last = results.length ? chunk[results.length - 1] : null;
+    return {
+      tried: results.length, sent: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).map((r) => ({ number: r.number, error: r.error })),
+      cursor: last ? order(last).join(':') : `${rank}:${after}`, remaining: stop ? todo.length - results.filter((r) => r.ok).length : todo.length - results.length, stop,
+    };
   });
 
   router.get('/api/jofotara/log/:id', ({ params }) => all("SELECT datetime(at, 'localtime') AS at, http_status, status, message, user_name FROM einv_log WHERE document_id = ? ORDER BY id DESC LIMIT 20", intParam(params.id)));

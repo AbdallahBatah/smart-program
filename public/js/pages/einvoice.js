@@ -1,0 +1,121 @@
+// شاشة الفوترة: ترحيل فواتير المبيعات إلى نظام الفوترة الوطني بالجملة حسب التاريخ وطريقة الدفع والحساب (للمدير).
+import { api } from '../api.js';
+import { h, money, formatDate, toast, setChildren, confirmDialog } from '../ui.js';
+import { session } from '../auth-ui.js';
+import { openDocument } from './documents.js';
+
+const METHODS = [['cash', 'نقدي'], ['card', 'بطاقة / فيزا'], ['cliq', 'كليك'], ['wallet', 'محفظة'], ['insurance', 'تأمين'], ['credit', 'ذمم']];
+const LABEL = Object.fromEntries(METHODS);
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+export async function einvoicePage(view) {
+  if (window.__DEMO__) {
+    view.append(h('div', { class: 'page-head' }, h('h1', {}, 'الفوترة')),
+      h('div', { class: 'card' }, h('h3', {}, 'هذه الشاشة في البرنامج الفعلي'), h('p', {}, 'ترحيل فواتير المبيعات إلى نظام الفوترة الوطني بالجملة يعمل من جهاز الصيدلية، وليس في النسخة التجريبية.')));
+    return;
+  }
+  const from = h('input', { type: 'date', value: today(), 'aria-label': 'من تاريخ' });
+  const to = h('input', { type: 'date', value: today(), 'aria-label': 'إلى تاريخ' });
+  // الذمم مستثناة افتراضياً.
+  const chosen = new Set(METHODS.map(([k]) => k).filter((k) => k !== 'credit'));
+  const methodBox = h('div', { class: 'einv-methods' }, ...METHODS.map(([k, label]) =>
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: chosen.has(k), onchange: (e) => { if (e.target.checked) chosen.add(k); else chosen.delete(k); } }), label)));
+  const party = h('select', { 'aria-label': 'الحساب' }, h('option', { value: '' }, 'كل الحسابات'));
+  const returns = h('input', { type: 'checkbox' });
+  const result = h('div', {});
+  const progress = h('div', {});
+  let running = false;
+  let stopAsked = false;
+
+  const filter = () => ({ from: from.value, to: to.value, methods: [...chosen], party: party.value, returns: returns.checked });
+  const kpi = (label, s, cls = '', sub = '') => h('div', { class: `kpi ${cls}` }, h('small', {}, label), h('b', { class: 'num' }, s.count.toLocaleString('en')), h('span', {}, sub || money(s.total_fils)));
+
+  async function show() {
+    if (running) return;
+    let d;
+    try {
+      d = await api.get(`/api/jofotara/batch?${new URLSearchParams({ ...filter(), methods: [...chosen].join(',') })}`);
+    } catch (err) {
+      return setChildren(result, h('p', { class: 'ai-error' }, err.message));
+    }
+    // قائمة الحسابات من فواتير الفترة نفسها.
+    const keep = party.value;
+    setChildren(party, h('option', { value: '' }, 'كل الحسابات'), ...d.parties.map((n) => h('option', { value: n, selected: n === keep }, n)));
+    const s = d.summary;
+    const todo = s.ready.count + s.failed.count;
+    const sendBtn = h('button', { class: 'btn primary', type: 'button', disabled: !todo || !d.ready || session.mirror, onclick: () => run(todo, s.ready.total_fils + s.failed.total_fils) },
+      `ترحيل ${todo.toLocaleString('en')} فاتورة إلى الفوترة`);
+    setChildren(result,
+      h('div', { class: 'kpis' },
+        kpi('جاهزة للترحيل', s.ready, 'info'),
+        kpi('رُفضت سابقاً وتُعاد', s.failed, s.failed.count ? 'warn' : ''),
+        kpi('مرحَّلة من هذا البرنامج', s.sent),
+        kpi('مرحَّلة سابقاً من Smart', s.smart),
+        kpi('مستثناة بطريقة الدفع', s.excluded),
+        s.empty.count ? kpi('بلا قيمة', s.empty, '', 'لا تُرسل') : null),
+      !d.ready ? h('p', { class: 'ai-error' }, 'بيانات الربط مع نظام الفوترة غير مكتملة. أكملها من التعريفات ← «الربط مع نظام الفوترة الوطني».') : null,
+      session.mirror ? h('p', { class: 'muted' }, 'هذه نسخة المتابعة: الترحيل إلى الفوترة يتم من جهاز الصيدلية.') : null,
+      h('div', { style: 'display:flex;gap:10px;align-items:center;margin:10px 0' }, sendBtn,
+        h('span', { class: 'muted' }, 'المرحَّل سابقاً لا يُرسل ثانية. الإرسال إلى دائرة الضريبة لا يُتراجع عنه.')),
+      d.rows.length ? h('div', { class: 'table-wrap' }, h('table', { 'data-sortable': '', style: 'width:100%' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'الرقم'), h('th', {}, 'النوع'), h('th', {}, 'التاريخ'), h('th', {}, 'الحساب'), h('th', {}, 'الدفع'), h('th', {}, 'الإجمالي'), h('th', {}, 'الحالة'))),
+        h('tbody', {}, ...d.rows.map((r) => h('tr', {},
+          h('td', {}, h('a', { href: '#', onclick: (e) => { e.preventDefault(); openDocument(r.id); } }, r.number)),
+          h('td', {}, r.type === 'sale' ? 'مبيعات' : 'مرتجع مبيعات'),
+          h('td', { class: 'num' }, formatDate(r.doc_date)),
+          h('td', {}, r.party_name || ''),
+          h('td', {}, r.methods.map((m) => LABEL[m] || m).join(' + ')),
+          h('td', { class: 'num' }, money(r.total_fils)),
+          h('td', {}, r.state === 'failed' ? h('span', { class: 'tag bad', title: r.einv_error || '' }, `رُفضت: ${(r.einv_error || '').slice(0, 60)}`) : h('span', { class: 'tag info' }, 'جاهزة'))))),
+      ), todo > d.rows.length ? h('p', { class: 'muted' }, `تظهر أول ${d.rows.length} فاتورة من ${todo.toLocaleString('en')}.`) : null)
+        : h('p', { class: 'muted' }, 'لا فواتير تنتظر الترحيل بهذه الشروط.'));
+  }
+
+  async function run(count, totalFils) {
+    const f = filter();
+    const ok = await confirmDialog({
+      title: 'ترحيل إلى نظام الفوترة الوطني',
+      message: `تُرسل ${count.toLocaleString('en')} فاتورة بمجموع ${money(totalFils)} من ${formatDate(f.from)} إلى ${formatDate(f.to)} إلى دائرة ضريبة الدخل والمبيعات. الإرسال لا يُتراجع عنه.`,
+      confirmLabel: 'ترحيل',
+    });
+    if (!ok) return;
+    running = true; stopAsked = false;
+    let cursor = '0:0'; let sent = 0; let tried = 0; const failed = []; let stop = null;
+    const stopBtn = h('button', { class: 'btn small danger', type: 'button', onclick: () => { stopAsked = true; stopBtn.disabled = true; stopBtn.textContent = 'يتوقف بعد الدفعة الحالية…'; } }, 'إيقاف');
+    const bar = h('div', { class: 'einv-bar' }, h('i', {}));
+    const text = h('span', {}, 'يبدأ الترحيل…');
+    setChildren(progress, h('section', { class: 'card' }, h('div', { style: 'display:flex;gap:12px;align-items:center' }, h('b', {}, 'الترحيل جارٍ'), text, h('span', { class: 'spacer', style: 'flex:1' }), stopBtn), bar));
+    try {
+      while (!stopAsked) {
+        const r = await api.post('/api/jofotara/batch', { ...f, cursor, limit: 10 });
+        tried += r.tried; sent += r.sent; failed.push(...r.failed); cursor = r.cursor;
+        text.textContent = `أُرسلت ${sent.toLocaleString('en')} من ${count.toLocaleString('en')}${failed.length ? ` · رُفضت ${failed.length}` : ''}`;
+        bar.firstChild.style.width = `${Math.min(100, (tried * 100) / Math.max(1, count))}%`;
+        if (r.stop) { stop = r.stop; break; }
+        if (!r.tried) break;
+      }
+    } catch (err) {
+      stop = err.message;
+    }
+    running = false;
+    setChildren(progress, h('section', { class: 'card' },
+      h('h3', {}, stop ? 'توقف الترحيل' : stopAsked ? 'أُوقف الترحيل' : 'اكتمل الترحيل'),
+      h('p', {}, `أُرسلت ${sent.toLocaleString('en')} فاتورة${failed.length ? `، ورُفضت ${failed.length}` : ''}.`),
+      stop ? h('p', { class: 'ai-error' }, stop) : null,
+      failed.length ? h('table', { class: 'mini' }, h('tbody', {}, ...failed.slice(0, 30).map((x) => h('tr', {}, h('td', { class: 'num' }, x.number || ''), h('td', {}, x.error || ''))))) : null));
+    toast(stop ? 'توقف الترحيل. راجع السبب.' : `أُرسلت ${sent} فاتورة إلى الفوترة`, stop ? 'error' : 'success');
+    show();
+  }
+
+  view.append(
+    h('div', { class: 'page-head' }, h('h1', {}, 'الفوترة')),
+    h('section', { class: 'card' }, h('h3', {}, 'ترحيل فواتير المبيعات إلى نظام الفوترة الوطني'),
+      h('div', { class: 'rep-filters', style: 'margin-top:8px' },
+        h('label', { class: 'rep-field' }, h('span', {}, 'من'), from), h('label', { class: 'rep-field' }, h('span', {}, 'إلى'), to),
+        h('label', { class: 'rep-field' }, h('span', {}, 'الحساب'), party),
+        h('label', { class: 'check' }, returns, 'مع مرتجعات المبيعات')),
+      h('div', { style: 'margin-top:10px' }, h('div', { class: 'muted', style: 'margin-bottom:4px' }, 'طرق الدفع التي تُرحَّل (الفاتورة تُرحَّل إذا كانت كل طرق دفعها مختارة)'), methodBox),
+      h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn', type: 'button', onclick: show }, 'عرض الفواتير'))),
+    progress, result);
+  show();
+}

@@ -13,6 +13,7 @@ import { cashPage } from './pages/cash.js';
 import { accountsPage } from './pages/accounts.js';
 import { insurancePage } from './pages/insurance.js';
 import { accountingPage } from './pages/accounting.js';
+import { einvoicePage } from './pages/einvoice.js';
 import { icon, autoIcons, NAV_ICONS } from './icons.js';
 import { session, can, loadSession, loginScreen, setupScreen } from './auth-ui.js';
 import { enableTableTools } from './table-tools.js';
@@ -26,8 +27,10 @@ import { openHelp } from './help.js';
 import { api } from './api.js';
 import { notifications, onNotification } from './ui.js';
 
-const routes = { assistant: assistantPage, sales: salesPage, purchases: purchasesPage, returns: vouchersPage, invoices: invoicesPage, items: itemsPage, definitions: definitionsPage, reports: reportsPage, stocktake: stocktakePage, cash: cashPage, accounts: accountsPage, insurance: insurancePage, accounting: accountingPage };
+const routes = { assistant: assistantPage, sales: salesPage, purchases: purchasesPage, returns: vouchersPage, invoices: invoicesPage, items: itemsPage, definitions: definitionsPage, reports: reportsPage, stocktake: stocktakePage, cash: cashPage, accounts: accountsPage, insurance: insurancePage, accounting: accountingPage, einvoice: einvoicePage };
 const HOME = 'sales';
+// شاشة الفوترة (الترحيل بالجملة) للمدير فقط.
+const isAdmin = () => !session.has_users || session.user?.role === 'admin';
 const view = document.getElementById('view');
 let cleanup = null;
 let currentRoute = HOME;
@@ -52,7 +55,7 @@ function showPharmacyName() {
 
 async function render() {
   let route = (location.hash.replace(/^#\/?/, '') || HOME).split('/')[0];
-  const allowed = (r) => (r === 'definitions' ? can('definitions') || can('users') : can(ROUTE_PERM[r]));
+  const allowed = (r) => (r === 'einvoice' ? isAdmin() : r === 'definitions' ? can('definitions') || can('users') : can(ROUTE_PERM[r]));
   if (!routes[route] || !allowed(route)) route = ['sales', ...Object.keys(routes)].find((r) => allowed(r) && r !== 'definitions') || 'items';
   const page = routes[route];
   currentRoute = route;
@@ -237,7 +240,7 @@ async function boot() {
   }
   showPharmacyName();
   // إخفاء الشاشات التي لا يملك المستخدم صلاحيتها، وإظهار اسمه وزر الخروج.
-  document.querySelectorAll('.nav a').forEach((a) => { a.hidden = !can(ROUTE_PERM[a.dataset.route]) || (a.dataset.route === 'definitions' && !can('definitions') && !can('users')); });
+  document.querySelectorAll('.nav a').forEach((a) => { a.hidden = !can(ROUTE_PERM[a.dataset.route]) || (a.dataset.route === 'definitions' && !can('definitions') && !can('users')) || (a.dataset.route === 'einvoice' && !isAdmin()); });
   document.body.classList.toggle('no-cost', !can('see_cost'));
   if (session.user) {
     document.querySelector('.side-tools').append(h('button', { class: 'side-btn', type: 'button', title: 'تسجيل الخروج', onclick: async () => { await api.post('/api/logout'); location.reload(); } },

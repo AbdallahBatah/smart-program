@@ -706,3 +706,8 @@ tfoot tr.sum td { background: #f1f6f4; font-weight: 700; border-top: 2px solid #
 .ins-sum > div { display: flex; justify-content: space-between; }
 .ins-sum .pay { color: #0f766e; font-size: 16px; }
 .ins-sum .due { border-top: 1px solid #d5dedb; padding-top: 6px; font-size: 16px; }
+
+/* ---------- شاشة الفوترة ---------- */
+.einv-methods { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.einv-bar { height: 8px; background: #e6ecea; border-radius: 99px; overflow: hidden; margin-top: 10px; }
+.einv-bar i { display: block; height: 100%; width: 0; background: var(--green); transition: width .3s; }
