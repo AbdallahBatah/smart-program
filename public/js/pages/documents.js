@@ -107,7 +107,7 @@ export async function openDocument(id, { saved = null } = {}) {
       h('button', { class: 'btn small', type: 'button', onclick: () => printDocument(doc, 'thermal') }, 'طباعة إيصال'),
       h('button', { class: 'btn small', type: 'button', onclick: () => printDocument(doc, 'a4') }, 'طباعة A4')),
     h('div', { class: 'drawer-body' },
-      saved ? h('div', { class: 'saved-banner', role: 'status' }, h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'), h('div', {}, h('b', {}, saved.title), h('div', {}, saved.text))) : null,
+      saved ? h('div', { class: 'saved-banner', role: 'status' }, h('span', { class: 'tick', 'aria-hidden': 'true' }, '✓'), h('div', {}, h('b', {}, saved.title), h('div', {}, saved.text))) : null,
       einvPanel(doc, () => go(doc.id)),
       h('section', { class: 'card' }, h('div', { class: 'kv' },
         kv('التاريخ', h('span', { class: 'num' }, formatDate(doc.doc_date), doc.doc_time ? ` ${doc.doc_time}` : '')),

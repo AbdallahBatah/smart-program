@@ -3,6 +3,7 @@
 // الذكاء الاصطناعي يُستخدم للشرح والإرشاد: تعارض الأدوية، معلومات المادة، الأسئلة، وقراءة فاتورة المورد.
 // لا يُرسل إلى النموذج اسم مريض ولا بيانات شخصية: أسماء المواد والأرقام فقط.
 import { bad, readJson } from '../http.js';
+import { getSetting, setSetting } from '../db.js';
 import { DOC_TAX } from './reports.js';
 import { LINE_NET } from './insights.js';
 import { aiConfig, aiEnabled, callGemini, jsonOf, runWithTools } from '../ai.js';
@@ -14,7 +15,27 @@ const jod = (fils) => Math.round(fils) / 1000;
 
 const SAFETY = 'أنت مساعد داخل برنامج صيدلية في الأردن وتخاطب صيدلانياً مرخّصاً. اكتب بالعربية الواضحة وأبقِ أسماء الأدوية والمواد الفعالة بالإنجليزية. كن موجزاً وعملياً. ما تقدمه معلومات مساندة والقرار للصيدلاني. إن لم تكن متأكداً من معلومة فقل ذلك صراحة ولا تخمّن.';
 
-export function registerAi(router, db, opts = {}) {
+export function registerAi(router, db, baseOpts = {}) {
+  // المفتاح والنموذج: من متغيرات التشغيل (Secrets على الخادم) أولاً، وإلا مما حُفظ في إعدادات هذا الجهاز.
+  const baseEnv = baseOpts.env || process.env;
+  const opts = { ...baseOpts, env: new Proxy(baseEnv, { get(target, prop) {
+    if (target[prop]) return target[prop];
+    if (prop === 'GEMINI_API_KEY') return getSetting(db, 'ai_key', '') || undefined;
+    if (prop === 'GEMINI_MODEL') return getSetting(db, 'ai_model', '') || undefined;
+    return target[prop];
+  } }) };
+  router.get('/api/ai/settings', () => ({ has_key: aiEnabled(opts.env), from_secrets: !!baseEnv.GEMINI_API_KEY, model: aiConfig(opts.env).model }));
+  router.put('/api/ai/settings', async ({ req }) => {
+    const b = await readJson(req);
+    const key = String(b.key ?? '').trim();
+    if (key && key.length < 20) throw bad('مفتاح Gemini غير مكتمل', 'key');
+    if (key) setSetting(db, 'ai_key', key);
+    if (b.clear_key) setSetting(db, 'ai_key', '');
+    const model = String(b.model ?? '').trim();
+    if (model && !/^[a-z0-9.\-_]{3,60}$/i.test(model)) throw bad('اسم النموذج غير صحيح', 'model');
+    setSetting(db, 'ai_model', model);
+    return { has_key: aiEnabled(opts.env), from_secrets: !!baseEnv.GEMINI_API_KEY, model: aiConfig(opts.env).model };
+  });
   const all = (sql, ...a) => db.prepare(sql).all(...a);
   const one = (sql, ...a) => db.prepare(sql).get(...a);
 

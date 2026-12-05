@@ -155,6 +155,28 @@ export async function definitionsPage(view, { onLookupsChanged }) {
   }
 
   // نقل البيانات من Smart Pharmacy: معاينة ثم استيراد.
+  // مفتاح المساعد الذكي: على الخادم يأتي من Secrets، وعلى جهاز الصيدلية يُحفظ هنا.
+  function aiCard() {
+    const key = h('input', { type: 'password', class: 'ltr', autocomplete: 'off' });
+    const model = h('input', { type: 'text', class: 'ltr', style: 'max-width:220px' });
+    const info = h('p', { class: 'muted' });
+    const draw = (s) => {
+      key.placeholder = s.has_key ? 'المفتاح محفوظ. اكتب جديداً لتبديله' : 'مفتاح Gemini API';
+      key.disabled = s.from_secrets;
+      model.value = s.model || '';
+      info.textContent = s.from_secrets ? 'المفتاح مأخوذ من إعدادات الخادم (Secrets).' : s.has_key ? 'المساعد الذكي مفعّل على هذا الجهاز.' : 'المساعد الذكي غير مفعّل: أدخل مفتاح Gemini API واحفظ. المفتاح يبقى على هذا الجهاز ولا يُرحَّل إلى الخادم.';
+    };
+    api.get('/api/ai/settings').then(draw).catch(() => {});
+    return h('section', { class: 'card', style: 'grid-column: 1 / -1' }, h('h3', {}, 'المساعد الذكي (Gemini)'),
+      h('div', { class: 'with-add', style: 'flex-wrap:wrap' }, key, h('label', { class: 'rep-field' }, h('span', {}, 'النموذج'), model),
+        h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+          try { draw(await api.put('/api/ai/settings', { key: key.value, model: model.value })); key.value = ''; toast('حُفظت إعدادات المساعد الذكي.'); } catch (err) { toast(err.message, 'error'); }
+        } }, 'حفظ'),
+        h('button', { class: 'btn', type: 'button', onclick: async () => {
+          try { const r = await api.post('/api/ai/ask', { question: 'كم عدد فواتير اليوم؟' }); toast(`المساعد يعمل: ${String(r.answer || r.text || '').slice(0, 120)}`); } catch (err) { toast(`المساعد لم يُجب: ${err.message}`, 'error'); }
+        } }, 'تجربة')),
+      info);
+  }
   // المزامنة مع الخادم: تظهر على جهاز الصيدلية فقط.
   function syncCard() {
     const url = h('input', { type: 'url', class: 'ltr', placeholder: 'https://اسم-التطبيق.replit.app' });
@@ -251,6 +273,7 @@ export async function definitionsPage(view, { onLookupsChanged }) {
       window.__DEMO__ ? null : h('section', { class: 'card', style: 'grid-column: 1 / -1' }, h('h3', {}, 'تعريف الحسابات'),
         h('p', { class: 'muted' }, 'العملاء والحسابات كما في Smart: الاسم العربي والأجنبي، النوع، الرمز، رقم البطاقة، الرصيد الافتتاحي، القائمة السوداء، الزبون المميز، وكلمة سر الحساب.'),
         h('button', { class: 'btn primary', type: 'button', onclick: openParties }, 'فتح تعريف الحسابات')),
+      !window.__DEMO__ && can('users') ? aiCard() : null,
       !window.__DEMO__ && !session.mirror && session.database_storage === 'sqlite' && can('users') ? syncCard() : null,
       can('definitions') ? importCard() : null,
       can('definitions') ? supplierMergeCard(changed) : null,

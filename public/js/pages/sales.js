@@ -103,7 +103,7 @@ export async function salesPage(view) {
     if (!t.lines.length) {
       setChildren(tableWrap,
         lastSaved ? h('div', { class: 'saved-card', role: 'status' },
-          h('div', { class: 'check big', 'aria-hidden': 'true' }, '✓'),
+          h('div', { class: 'tick big', 'aria-hidden': 'true' }, '✓'),
           h('h2', {}, lastSaved.edited ? 'عُدّلت الفاتورة ' : 'حُفظت الفاتورة ', h('span', { class: 'num' }, lastSaved.doc.number)),
           h('div', { class: 'saved-facts' },
             h('div', {}, h('small', {}, 'المبلغ'), h('b', { class: 'num' }, money(lastSaved.doc.total_fils))),
