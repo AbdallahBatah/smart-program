@@ -208,6 +208,7 @@ async function boot() {
   try {
     await loadSession();
     if (session.setup_required) return setupScreen();
+    if (session.version) document.getElementById('clock')?.after(h('div', { class: 'side-foot', style: 'opacity:.7;font-size:11px', title: 'رقم إصدار البرنامج' }, `الإصدار ${session.version}`));
     if (session.mirror) {
       // نسخة المتابعة على الخادم: وقت آخر تحديث من الصيدلية، وما ينتظر التنفيذ هناك.
       const when = session.sync_last_at ? new Date(`${session.sync_last_at.replace(' ', 'T')}Z`).toLocaleString('ar-JO', { dateStyle: 'short', timeStyle: 'short' }) : 'لم يصل بعد';

@@ -45,9 +45,12 @@ function zip(entries) {
   end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(dir.length, 12); end.writeUInt32LE(offset, 16);
   return Buffer.concat([...parts, dir, end]);
 }
-const archive = zip(files.map((f) => ({ name: relative(root, f).split('\\').join('/'), data: readFileSync(f) })));
-const ps = readFileSync(join(root, 'windows', 'setup.ps1'), 'utf8');
-const version = new Date().toISOString().slice(0, 10);
+const built = new Date().toISOString().slice(0, 10);
+const pkgVersion = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+const version = `${pkgVersion} (${built})`;
+const archive = zip([...files.map((f) => ({ name: relative(root, f).split('\\').join('/'), data: readFileSync(f) })),
+  { name: 'version.json', data: Buffer.from(JSON.stringify({ version, built })) }]);
+const ps = readFileSync(join(root, 'windows', 'setup.ps1'), 'utf8').replace('__VERSION__', version);
 // ملف cmd يشغّل الجزء المكتوب بـ PowerShell من داخله، وبعده البرنامج مضغوطاً.
 const cmd = [
   '@echo off',

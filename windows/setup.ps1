@@ -15,11 +15,27 @@ try {
   try { New-Item -ItemType Directory -Force -Path $root | Out-Null; [IO.File]::WriteAllText("$root\.write-test", 'x'); Remove-Item "$root\.write-test" }
   catch { $root = Join-Path $env:LOCALAPPDATA 'Pharmacy'; New-Item -ItemType Directory -Force -Path $root | Out-Null }
   $update = Test-Path "$root\data\pharmacy.db"
+  $oldVersion = ''
+  if (Test-Path "$root\version.json") { try { $oldVersion = (Get-Content "$root\version.json" -Raw | ConvertFrom-Json).version } catch { } }
+  elseif ($update) { $oldVersion = 'سابق' }
+  $newVersion = '__VERSION__'
   Say "Folder: $root"
+  if ($update) {
+    $answer = [System.Windows.Forms.MessageBox]::Show("البرنامج مثبّت على هذا الجهاز (الإصدار $oldVersion).`n`nسيُحدَّث إلى الإصدار $newVersion.`nكل بياناتك تبقى كما هي: المواد، الفواتير، المستخدمون، الإعدادات. وتُؤخذ نسخة احتياطية منها قبل التحديث.`n`nهل تريد المتابعة؟", $title, 'YesNo', 'Question')
+    if ($answer -ne 'Yes') { exit 0 }
+  }
 
   # ---- 2. Stop a running copy, then unpack the program (the data folder is never touched) ----
   Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
   Start-Sleep -Milliseconds 800
+  # Safety copy of the database before replacing the program files (kept in data\backups).
+  if ($update) {
+    $bk = "$root\data\backups"
+    New-Item -ItemType Directory -Force -Path $bk | Out-Null
+    $stamp = Get-Date -Format 'yyyy-MM-dd-HHmm'
+    foreach ($f in 'pharmacy.db', 'pharmacy.db-wal', 'pharmacy.db-shm') { if (Test-Path "$root\data\$f") { Copy-Item "$root\data\$f" "$bk\before-update-$stamp-$f" -Force } }
+    Say "Backup saved in $bk"
+  }
   Say 'Unpacking the program...'
   $self = [IO.File]::ReadAllText($env:PHARMACY_SETUP_FILE)
   $mark = '#PROGRAM' + '-ZIP#'
@@ -76,14 +92,14 @@ try {
   # ---- 5. Icons: desktop, and start with Windows ----
   $w = New-Object -ComObject WScript.Shell
   $s = $w.CreateShortcut([Environment]::GetFolderPath('Desktop') + '\Pharmacy.lnk')
-  $s.TargetPath = 'wscript.exe'; $s.Arguments = "`"$root\windows\start.vbs`""; $s.WorkingDirectory = $root; $s.Description = 'برنامج الصيدلية'; $s.Save()
+  $s.TargetPath = 'wscript.exe'; $s.Arguments = "`"$root\windows\start.vbs`""; $s.WorkingDirectory = $root; $s.IconLocation = "$root\windows\pharmacy.ico"; $s.Description = 'برنامج الصيدلية'; $s.Save()
   $b = $w.CreateShortcut([Environment]::GetFolderPath('Startup') + '\Pharmacy-background.lnk')
   $b.TargetPath = 'wscript.exe'; $b.Arguments = "`"$root\windows\start.vbs`" /background"; $b.WorkingDirectory = $root; $b.Save()
 
   # ---- 6. Start (the database file is created on first start) ----
   Say 'Starting the program...'
   Start-Process wscript.exe -ArgumentList "`"$root\windows\start.vbs`""
-  $next = if ($update) { 'تم التحديث. بياناتك كما هي.' } else { "تم التثبيت في $root`n`nالخطوة التالية في البرنامج:`n1. أنشئ حساب المدير.`n2. من التعريفات انقل البيانات من آخر نسخة Smart." }
+  $next = if ($update) { "تم التحديث إلى الإصدار $newVersion. بياناتك كما هي، ونسخة احتياطية منها محفوظة في $root\data\backups" } else { "تم التثبيت في $root`n`nالخطوة التالية في البرنامج:`n1. أنشئ حساب المدير.`n2. من التعريفات انقل البيانات من آخر نسخة Smart." }
   $sync = if ($linked) { "`n`nالربط مع الخادم محفوظ. بعد نقل البيانات: التعريفات ← المزامنة مع الخادم ← زامن الآن." } else { "`n`nالربط مع الخادم غير مفعّل بعد. فعّله من: التعريفات ← المزامنة مع الخادم." }
   [System.Windows.Forms.MessageBox]::Show("$next$sync`n`nأيقونة Pharmacy على سطح المكتب، والبرنامج يبدأ مع تشغيل Windows.", $title, 'OK', 'Information') | Out-Null
 } catch {

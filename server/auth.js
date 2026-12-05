@@ -1,5 +1,6 @@
 // المستخدمون والدخول والصلاحيات.
 // ما دام لا يوجد أي مستخدم فالبرنامج مفتوح (وضع الإعداد). بعد إنشاء أول مدير يصبح الدخول إلزامياً لكل شيء.
+import { readFileSync } from 'node:fs';
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { audit, getSetting } from './db.js';
 import { bad, HttpError, intParam, notFound, readJson } from './http.js';
@@ -50,6 +51,13 @@ export function requiredPermission(method, path) {
 
 const PUBLIC = ['/api/me', '/api/login', '/api/logout', '/api/setup', '/api/offline/files'];
 const cookieOf = (req) => (String(req.headers.cookie || '').match(/(?:^|;\s*)sid=([a-f0-9]{64})/) || [])[1] || null;
+
+// رقم الإصدار من package.json، وتاريخ البناء من version.json الذي يضعه ملف التثبيت إن وُجد.
+export const APP_VERSION = (() => {
+  const read = (f) => { try { return JSON.parse(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')); } catch { return {}; } };
+  const built = read('version.json').built;
+  return `${read('package.json').version || ''}${built ? ` (${built})` : ''}`;
+})();
 
 export function createAuth(db, env = process.env, { internalToken = null } = {}) {
   let extraInfo = () => ({});
@@ -125,6 +133,7 @@ export function createAuth(db, env = process.env, { internalToken = null } = {})
       // ملفات النشر على Replit تُمسح مع كل نشر جديد، فقاعدة بيانات على القرص هناك غير آمنة.
       ephemeral_storage: !!env.REPLIT_DEPLOYMENT && db.dialect !== 'postgres',
       database_storage: db.dialect === 'postgres' ? 'postgres' : 'sqlite',
+      version: APP_VERSION,
       brand: { name: getSetting(db, 'pharmacy_name', ''), logo: getSetting(db, 'pharmacy_logo', '') }, permissions: PERMISSIONS, roles: Object.fromEntries(Object.entries(ROLES).map(([k, r]) => [k, r])) }));
 
     // إنشاء أول مدير. يعمل مرة واحدة فقط، ما دام لا يوجد مستخدمون.
