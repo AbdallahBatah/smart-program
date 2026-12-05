@@ -498,7 +498,8 @@ function savePurchase(body) {
       item, qtyBase: toBase(raw.qty, item, 'الكمية', n), bonusBase: toBase(raw.bonus, item, 'البونص', n, true),
       cost: raw.cost_fils || 0, sale: raw.sale_fils, expiry: raw.expiry || null,
       discount_pct: Number(raw.discount_pct) || 0, discount_kind: raw.discount_kind === 'plain' ? 'plain' : 'bonus',
-      tax_pct: type === 'purchase' ? taxOf(item) : 0,
+      tax_pct: type === 'purchase' ? (db.taxes.find((t) => t.id === Number(raw.tax_id))?.rate_pct ?? taxOf(item)) : 0,
+      newTaxId: type === 'purchase' && db.taxes.some((t) => t.id === Number(raw.tax_id)) && Number(raw.tax_id) !== item.tax_id ? Number(raw.tax_id) : null,
     };
   });
   const calc = calcPurchase({
@@ -524,6 +525,7 @@ function savePurchase(body) {
         db.lots.push(lot);
       }
       Object.assign(l.item, { cost_fils: l.cost, sale_fils: l.sale });
+      if (l.newTaxId) l.item.tax_id = l.newTaxId;
       if (supplierId && !l.item.supplier_id) l.item.supplier_id = supplierId;
       return {
         line_no: i + 1, item_id: l.item.id, lot_id: lot.id, item_name: l.item.name, expiry: l.expiry, qty_base: l.qtyBase, bonus_base: l.bonusBase,

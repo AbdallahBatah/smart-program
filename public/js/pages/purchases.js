@@ -105,7 +105,7 @@ export async function purchasesPage(view) {
 
     // السطور
     const tbody = h('tbody');
-    const emptyRow = h('tr', {}, h('td', { colSpan: 9, class: 'muted', style: 'padding:22px 8px;text-align:center' }, 'امسح باركود المادة أو ابحث باسمها لإضافتها إلى الفاتورة.'));
+    const emptyRow = h('tr', {}, h('td', { colSpan: 10, class: 'muted', style: 'padding:22px 8px;text-align:center' }, 'امسح باركود المادة أو ابحث باسمها لإضافتها إلى الفاتورة.'));
     const picker = itemPicker({ placeholder: 'امسح الباركود أو اكتب اسم المادة ثم Enter', onPick: addLine });
 
     function addLine(item, preset = null) {
@@ -122,6 +122,14 @@ export async function purchasesPage(view) {
       const disc = input(line.disc, 'w-pct', { 'aria-label': 'نسبة الخصم', placeholder: '0' });
       const sale = input(line.sale, 'w-money', { 'aria-label': 'سعر البيع' });
       const expiry = h('input', { type: 'date', class: 'w-date', 'aria-label': 'تاريخ الانتهاء', disabled: !item.has_expiry && !line.expiry, value: line.expiry });
+      // الضريبة قابلة للتعديل في فاتورة المشتريات، وتُحفظ على بطاقة المادة حسب آخر فاتورة. سند الإدخال غير ضريبي.
+      const taxSel = h('select', { class: 'w-tax', 'aria-label': 'الضريبة', disabled: type !== 'purchase', title: type === 'purchase' ? 'تغيير الضريبة هنا يغيّر ضريبة المادة في بطاقتها' : 'سند الإدخال غير ضريبي' },
+        ...lookups.taxes.map((t) => h('option', { value: t.id, selected: t.id === line.tax?.id }, `${t.rate_pct}%`)));
+      taxSel.addEventListener('change', () => {
+        line.tax = lookups.taxes.find((t) => t.id === Number(taxSel.value)) || line.tax;
+        if (!line.saleManual) { const s = suggestSalePrice(toFils(cost.value) || 0, line.tax, roundStep); if (s) { line.sale = fromFils(s); sale.value = line.sale; } }
+        recalc();
+      });
       const total = h('td', { class: 'end num line-total' });
       const hint = h('div', { class: 'item-sub' });
       line.cells = { total, hint, sale };
@@ -135,7 +143,7 @@ export async function purchasesPage(view) {
         line.cost = cost.value;
         // يقترح سعر البيع من قاعدة فئة الضريبة ما دام المستخدم لم يكتبه بنفسه.
         if (!line.saleManual) {
-          const suggested = suggestSalePrice(toFils(cost.value) || 0, tax, roundStep);
+          const suggested = suggestSalePrice(toFils(cost.value) || 0, line.tax, roundStep);
           if (suggested) { line.sale = fromFils(suggested); sale.value = line.sale; }
         }
         recalc();
@@ -143,7 +151,7 @@ export async function purchasesPage(view) {
 
       line.row = h('tr', {},
         h('td', {}, h('div', { class: 'item-name ltr' }, item.name), hint),
-        h('td', {}, qty), h('td', {}, bonus), h('td', {}, cost), h('td', {}, disc), h('td', {}, sale), h('td', {}, expiry), total,
+        h('td', {}, expiry), h('td', {}, qty), h('td', {}, bonus), h('td', {}, cost), h('td', {}, disc), h('td', {}, taxSel), h('td', {}, sale), total,
         h('td', {}, h('button', { class: 'x', type: 'button', 'aria-label': `حذف ${item.name}`, onclick: () => { lines = lines.filter((l) => l !== line); line.row.remove(); recalc(); } }, '×')));
       lines.push(line);
       emptyRow.remove();
@@ -181,7 +189,7 @@ export async function purchasesPage(view) {
       const calc = calcPurchase({ lines: payloadLines(), discount: invoiceDiscount() });
       lines.forEach((l, i) => {
         const c = calc.lines[i];
-        l.cells.total.textContent = money(c.net_fils);
+        l.cells.total.textContent = money(c.total_fils);
         const parts = [`آخر شراء ${money(l.item.cost_fils)}`, `آخر بيع ${money(l.item.sale_fils)}`, `الرصيد ${l.item.stock_text}`];
         const newSale = toFils(l.sale);
         setChildren(l.cells.hint, h('span', { class: 'num' }, parts.join('  |  ')),
@@ -230,7 +238,7 @@ export async function purchasesPage(view) {
           replace_id: editDoc?.id, type, supplier_id: sid, ref_no: refNo.value, doc_date: docDate.value, pay_mode: payMode, due_days: dueDays.value,
           stock_in_kind: stockInKind, notes: notes.value, discount: invoiceDiscount(),
           lines: lines.map((l) => ({
-            item_id: l.item.id, qty: l.qty, bonus: l.bonus, cost_fils: toFils(l.cost) || 0, sale_fils: toFils(l.sale) || 0,
+            item_id: l.item.id, qty: l.qty, bonus: l.bonus, cost_fils: toFils(l.cost) || 0, sale_fils: toFils(l.sale) || 0, tax_id: l.tax?.id,
             expiry: l.expiry, discount_pct: Number(l.disc) || 0, discount_kind: l.kind,
           })),
         });
@@ -317,8 +325,8 @@ export async function purchasesPage(view) {
           } }, 'تعريف مادة') : null),
         h('div', { style: 'overflow:auto' }, h('table', { class: 'lines' },
           h('thead', {}, h('tr', {},
-            h('th', {}, 'المادة'), h('th', {}, 'الكمية'), h('th', {}, 'بونص'), h('th', {}, 'سعر الشراء'), h('th', {}, 'خصم %'),
-            h('th', {}, 'سعر البيع'), h('th', {}, 'الانتهاء'), h('th', { class: 'end' }, 'الصافي'), h('th', {}))),
+            h('th', {}, 'المادة'), h('th', {}, 'الانتهاء'), h('th', {}, 'الكمية'), h('th', {}, 'بونص'), h('th', {}, 'سعر الشراء'), h('th', {}, 'الخصم %'),
+            h('th', {}, 'الضريبة'), h('th', {}, 'سعر البيع'), h('th', { class: 'end' }, 'المجموع'), h('th', {}))),
           tbody))),
       h('div', { class: 'doc-foot' },
         h('div', { style: 'display:flex;gap:8px' }, saveBtn, h('button', { class: 'btn', type: 'button', onclick: cancel }, 'تراجع')),
@@ -346,6 +354,7 @@ export async function purchasesPage(view) {
             qty: l.qty_text, bonus: l.bonus_base ? (bonusUnits ? (bonusBoxes + bonusUnits / 1000).toFixed(3) : String(bonusBoxes)) : '',
             cost: fromFils(l.price_fils), disc: l.discount_pct ? String(l.discount_pct) : '', kind: l.discount_kind || 'bonus',
             sale: fromFils(l.sale_fils), saleManual: true, expiry: l.expiry || '',
+            ...(editDoc.type === 'purchase' && lookups.taxes.some((t) => t.rate_pct === l.tax_pct) ? { tax: lookups.taxes.find((t) => t.rate_pct === l.tax_pct) } : {}),
           });
         });
       } catch (err) {

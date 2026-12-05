@@ -164,12 +164,21 @@ export function registerDocuments(router, db) {
       if (item.has_expiry && !expiry) throw bad(`السطر ${n}: اكتب تاريخ انتهاء «${item.name}»`);
       const pct = Number(raw.discount_pct) || 0;
       if (pct < 0 || pct > 1000) throw bad(`السطر ${n}: نسبة الخصم غير صحيحة`);
+      // ضريبة السطر تُختار في فاتورة المشتريات، وإن اختلفت عن بطاقة المادة تُحدَّث البطاقة بها (آخر فاتورة هي المرجع).
+      let taxPct = item.tax_pct;
+      let newTaxId = null;
+      if (type === 'purchase' && raw.tax_id !== undefined && raw.tax_id !== null && Number(raw.tax_id) !== item.tax_id) {
+        const rate = db.prepare('SELECT id, rate_pct FROM tax_rates WHERE id = ?').get(Number(raw.tax_id));
+        if (!rate) throw bad(`السطر ${n}: فئة الضريبة غير معروفة`);
+        taxPct = rate.rate_pct;
+        newTaxId = rate.id;
+      }
       return {
-        item, perBox, qtyBase, bonusBase, cost, sale, expiry,
+        item, perBox, qtyBase, bonusBase, cost, sale, expiry, newTaxId,
         discount_pct: pct,
         discount_kind: raw.discount_kind === 'plain' ? 'plain' : 'bonus',
         // سند الإدخال غير ضريبي.
-        tax_pct: type === 'purchase' ? item.tax_pct : 0,
+        tax_pct: type === 'purchase' ? taxPct : 0,
       };
     });
 
@@ -239,6 +248,10 @@ export function registerDocuments(router, db) {
         );
         // بطاقة المادة تحمل آخر سعر شراء وآخر سعر بيع، والرصيد القديم يبقى على سعر تشغيلته.
         db.prepare("UPDATE items SET cost_fils = ?, sale_fils = ?, updated_at = datetime('now') WHERE id = ?").run(l.cost, l.sale, l.item.id);
+        if (l.newTaxId) {
+          db.prepare("UPDATE items SET tax_id = ?, updated_at = datetime('now') WHERE id = ?").run(l.newTaxId, l.item.id);
+          audit(db, { user: body.user_name, entity: 'items', entityId: l.item.id, action: 'tax', before: { tax_pct: l.item.tax_pct }, after: { tax_pct: l.tax_pct, document: number } });
+        }
         if (supplierId && !l.item.supplier_id) db.prepare('UPDATE items SET supplier_id = ? WHERE id = ?').run(supplierId, l.item.id);
       });
       audit(db, { user: body.user_name, entity: 'documents', entityId: docId, action: reused ? 'update' : 'create', after: { type, number, total_fils: calc.total_fils, lines: lines.length } });

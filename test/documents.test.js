@@ -249,3 +249,30 @@ test('فاتورة لها مرتجع لا تُحذف، ومستندات الأر
   assert.match((await call('DELETE', `/api/documents/${legacy.id}`)).body.error, /الأرشيف/);
   await close();
 });
+
+test('ضريبة السطر في فاتورة المشتريات قابلة للتعديل وتُحفظ على بطاقة المادة حسب آخر فاتورة', async () => {
+  const { db, call, item, close } = await start();
+  try {
+    const it = await item();
+    const rates = db.prepare('SELECT id, rate_pct FROM tax_rates ORDER BY rate_pct').all();
+    const before = db.prepare('SELECT tax_id FROM items WHERE id = ?').get(it.id).tax_id;
+    const other = rates.find((r) => r.id !== before);
+    const buy = (ref, extra) => call('POST', '/api/purchases', { type: 'purchase', supplier_id: 1, ref_no: ref, doc_date: '2026-12-03', lines: [{ item_id: it.id, qty: '1', cost_fils: 10000, sale_fils: 15000, expiry: '2029-05-01', ...extra }] });
+    const same = (await buy('T1', {})).body;
+    assert.equal(db.prepare('SELECT tax_id FROM items WHERE id = ?').get(it.id).tax_id, before);
+    const changed = await buy('T2', { tax_id: other.id });
+    assert.equal(changed.status, 200);
+    const line = db.prepare('SELECT tax_pct, tax_fils FROM document_lines WHERE document_id = ?').get(changed.body.id);
+    assert.equal(line.tax_pct, other.rate_pct);
+    assert.equal(line.tax_fils, Math.round((10000 * other.rate_pct) / 100));
+    assert.equal(db.prepare('SELECT tax_id FROM items WHERE id = ?').get(it.id).tax_id, other.id);
+    assert.equal(changed.body.total_fils - same.total_fils, line.tax_fils - db.prepare('SELECT tax_fils FROM document_lines WHERE document_id = ?').get(same.id).tax_fils);
+    // الفاتورة التالية بلا تحديد ضريبة تأخذ ضريبة البطاقة الجديدة، وسند الإدخال يبقى غير ضريبي ولا يغيّر البطاقة.
+    const next = (await buy('T3', {})).body;
+    assert.equal(db.prepare('SELECT tax_pct FROM document_lines WHERE document_id = ?').get(next.id).tax_pct, other.rate_pct);
+    const stockIn = await call('POST', '/api/purchases', { type: 'stock_in', lines: [{ item_id: it.id, qty: '1', cost_fils: 10000, sale_fils: 15000, expiry: '2029-05-01', tax_id: before }] });
+    assert.equal(stockIn.status, 200);
+    assert.equal(db.prepare('SELECT tax_id FROM items WHERE id = ?').get(it.id).tax_id, other.id);
+    assert.equal((await buy('T4', { tax_id: 9999 })).status, 400);
+  } finally { await close(); }
+});
