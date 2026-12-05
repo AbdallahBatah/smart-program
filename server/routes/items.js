@@ -266,6 +266,20 @@ export function registerItems(router, db) {
       .get();
   });
 
+  // ربط باركود جديد بمادة موجودة (مثلاً رقم المنتج المقروء من رمز العبوة ولم يكن معرَّفاً).
+  router.post('/api/items/:id/barcodes', async ({ req, params }) => {
+    const id = intParam(params.id);
+    if (!db.prepare('SELECT 1 FROM items WHERE id = ?').get(id)) throw notFound('المادة غير موجودة');
+    const barcode = String((await readJson(req)).barcode ?? '').trim();
+    if (!barcode || barcode.length > 64) throw bad('الباركود غير صحيح', 'barcode');
+    assertBarcodesFree(db, [barcode], id);
+    if (!db.prepare('SELECT 1 FROM item_barcodes WHERE item_id = ? AND barcode = ?').get(id, barcode)) {
+      db.prepare('INSERT INTO item_barcodes (item_id, barcode) VALUES (?, ?)').run(id, barcode);
+      audit(db, { entity: 'items', entityId: id, action: 'add_barcode', after: { barcode } });
+    }
+    return loadItem(db, id);
+  });
+
   // مطابقة تامة لكود المادة أو أحد باركوداتها (قراءة الباركود في البيع والشراء).
   router.get('/api/items/by-code/:code', ({ params }) => {
     const code = String(params.code).trim();

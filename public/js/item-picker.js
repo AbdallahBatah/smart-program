@@ -1,5 +1,6 @@
 import { api } from './api.js';
 import { h, money, toast, debounce, setChildren } from './ui.js';
+import { parseGs1, scanSummary } from './gs1.js';
 
 // حقل بحث عن مادة: يقبل قراءة الباركود (Enter) أو الكتابة بالاسم مع قائمة منسدلة.
 // onPick تستلم المادة كاملة (مع تشغيلاتها وبدائلها).
@@ -76,14 +77,50 @@ export function itemPicker({ placeholder, onPick }) {
         input.value = '';
         onPick(item);
         return;
-      } catch {
-        /* ليس كوداً مطابقاً */
+      } catch (err) {
+        // رمز عبوة (DataMatrix/QR) قُرئ لكن رقم منتجه غير معرَّف لأي مادة: يُعرض ما قُرئ ويُعرض ربطه بمادة.
+        const scan = parseGs1(q);
+        if (scan) {
+          close();
+          input.value = '';
+          return linkScan(scan);
+        }
       }
       const found = await search(q);
       if (found && found.length === 1) pick(found[0].id);
       else if (found) render();
     }
   });
+  // نافذة ربط رقم المنتج بمادة: ابحث بالاسم واختر، فيُضاف الباركود لبطاقتها وتُضاف للفاتورة.
+  function linkScan(scan) {
+    const code = scan.codes[scan.codes.length - 1];
+    const q = h('input', { type: 'search', placeholder: 'اكتب اسم المادة لربطها بهذا الرمز', autocomplete: 'off' });
+    const out = h('div', { style: 'max-height:40vh;overflow:auto;margin-top:8px' });
+    const dialog = h('dialog', { class: 'ask', style: 'width:min(640px,96vw)' },
+      h('h3', {}, 'رمز العبوة غير معرَّف لأي مادة'),
+      h('p', {}, 'قُرئ من الرمز: ', h('b', { class: 'num' }, `الباركود ${code}`), scanSummary(scan) ? ` · ${scanSummary(scan)}` : ''),
+      h('p', { class: 'muted' }, 'اختر المادة مرة واحدة فيُحفظ هذا الباركود في بطاقتها، وبعدها تُقرأ عبواتها مباشرة.'), q, out,
+      h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'إلغاء')));
+    const run = debounce(async () => {
+      if (q.value.trim().length < 2) return setChildren(out);
+      try {
+        const r = await api.get(`/api/items?limit=15&q=${encodeURIComponent(q.value.trim())}`);
+        setChildren(out, r.rows.length ? h('table', { class: 'mini', 'data-plain': '' }, h('tbody', {}, ...r.rows.map((row) => h('tr', { style: 'cursor:pointer', tabIndex: 0, onclick: async () => {
+          try {
+            const item = await api.post(`/api/items/${row.id}/barcodes`, { barcode: code });
+            dialog.close();
+            toast(`رُبط الباركود ${code} بالمادة ${item.name}.`);
+            onPick({ ...item, scan: { expiry: scan.expiry || null, batch: scan.batch || null, serial: scan.serial || null, produced: scan.produced || null, gtin: scan.gtin } });
+          } catch (e2) { toast(e2.message, 'error'); }
+        } }, h('td', { class: 'ltr' }, row.name), h('td', { class: 'num' }, row.barcode || row.code || ''), h('td', { class: 'end num' }, `رصيد ${row.stock_text}`), h('td', { class: 'end num' }, money(row.sale_fils)))))) : h('p', { class: 'muted' }, 'لا مواد بهذا الاسم.'));
+      } catch (e2) { setChildren(out, h('p', { class: 'ai-error' }, e2.message)); }
+    }, 250);
+    q.addEventListener('input', run);
+    dialog.addEventListener('close', () => { dialog.remove(); input.focus(); });
+    document.body.append(dialog);
+    dialog.showModal();
+    q.focus();
+  }
   input.addEventListener('blur', () => setTimeout(close, 120));
 
   return { el: h('div', { class: 'picker' }, input, list), input, focus: () => input.focus() };

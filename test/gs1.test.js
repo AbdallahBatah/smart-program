@@ -16,7 +16,17 @@ test('تحليل الرمز: بفواصل، بلا فواصل، وبالأقوا
   }
   // اليوم 00 يعني آخر الشهر، والتشغيلة قبل التاريخ
   assert.equal(parseGs1('010629110912049017290200').expiry, '2029-02-28');
-  assert.equal(parseGs1('01062911091204901029A21B1727123100').batch, '29A21B');
+  assert.equal(parseGs1('01062911091204901029A21B17271231').batch, '29A21B');
+  // ترتيب آخر شائع: التسلسلي أولاً ثم الانتهاء ثم التشغيلة، بلا فواصل
+  const jfda = parseGs1('0106251159027194211234567890ABCD17280930102401234');
+  assert.deepEqual([jfda.serial, jfda.expiry, jfda.batch], ['1234567890ABCD', '2028-09-30', '2401234']);
+  const full = parseGs1('0106251159027194112401151727011410BN1234521SN9988776655');
+  assert.deepEqual([full.produced, full.expiry, full.batch, full.serial], ['2024-01-15', '2027-01-14', 'BN12345', 'SN9988776655']);
+  // حقل غير شائع في الذيل: تبقى المادة وتاريخها
+  assert.equal(parseGs1('010625115902719417280930392012345').expiry, '2028-09-30');
+  assert.equal(parseGs1('0106251159027194240ABC').gtin, '06251159027194');
+  // أرقام عربية-هندية من لوحة مفاتيح عربية
+  assert.equal(parseGs1('٠١٠٦٢٥١١٥٩٠٢٧١٩٤١٧٢٨٠١٣١١٠AB12').batch, 'AB12');
   // باركود عادي ليس رمز GS1
   assert.equal(parseGs1('6291109120490'), null);
   assert.equal(parseGs1('PANADOL'), null);
