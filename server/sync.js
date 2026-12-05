@@ -20,6 +20,8 @@ const now = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 // ما يُسمح للمحاسب بإدخاله من الخادم: سندات القبض والصرف وتصنيفاتها، القيود والحسابات، الأرصدة الافتتاحية، الشيكات.
 // إعدادات يعدّلها المدير وحده من الويب: الفوترة والربط، الإعدادات العامة، وتعريف شركات التأمين. تُنفَّذ في الصيدلية كغيرها.
 export const ADMIN_QUEUEABLE = /^\/api\/(settings|jofotara\/settings|insurance\/(sale-settings|companies)|loyalty\/settings)(\/|$)/;
+// ما لا يُطلب من الويب أبداً: استيراد النسخ الكبيرة، إعداد المزامنة والحساب الأول، والدخول. الباقي يطلبه المدير وحده ويُنفَّذ في الصيدلية.
+export const NEVER_QUEUED = /^\/api\/(import|sync|sync-client|mirror|setup|login|logout|offline|jofotara\/batch$)(\/|$)?/;
 export const QUEUEABLE = /^\/api\/(cash\/(vouchers|categories)|accounting\/|accounts\/opening|cheques)(\/|$)/;
 const tableExists = (db, t) => { try { db.prepare(`SELECT 1 FROM ${t} LIMIT 1`).all(); return true; } catch { return false; } };
 
@@ -113,9 +115,9 @@ export function registerSync(router, db, env) {
     if (!row) return { ok: true };
     if (b.ok) db.prepare('DELETE FROM settings WHERE key = ?').run(key);
     else {
-      // طلب فشل تنفيذه: يبقى للعرض بلا محتواه إن كان إعدادات (قد يحمل المفتاح السري للفوترة).
+      // طلب مدير فشل تنفيذه: يبقى للعرض بلا محتواه (قد يحمل مفتاحاً سرياً أو كلمة مرور).
       const item = JSON.parse(row);
-      if (ADMIN_QUEUEABLE.test(item.path)) item.body = {};
+      if (item.admin) item.body = {};
       setSetting(db, key, JSON.stringify({ ...item, status: 'failed', error: String(b.error || 'تعذر التنفيذ').slice(0, 300) }));
     }
     return { ok: true };
@@ -136,13 +138,16 @@ export function registerSync(router, db, env) {
     if (!mirror || req.method === 'GET') return null;
     if (/^\/api\/(sync|mirror|ai)\//.test(path) || ['/api/login', '/api/logout'].includes(path)) return null;
     const me = currentUser();
-    const adminSetting = ADMIN_QUEUEABLE.test(path);
-    if (adminSetting && me && me.role !== 'admin') throw new HttpError(403, 'تعديل الإعدادات من الويب للمدير فقط.');
-    if (!QUEUEABLE.test(path) && !adminSetting) throw new HttpError(403, 'هذه نسخة المتابعة: للمشاهدة والتقارير وإدخال القيود والسندات، وتعديل الإعدادات للمدير. البيع والمشتريات والمواد من جهاز الصيدلية.');
+    const isAdmin = !me || me.role === 'admin';
+    // المحاسب: القيود والسندات فقط. المدير: كل شيء عدا ما لا يُطلب من الويب، ويُنفَّذ في الصيدلية.
+    if (!QUEUEABLE.test(path)) {
+      if (!isAdmin) throw new HttpError(403, 'هذه نسخة المتابعة: للمشاهدة والتقارير وإدخال القيود والسندات. باقي العمليات من الويب للمدير فقط.');
+      if (NEVER_QUEUED.test(path)) throw new HttpError(403, 'هذه العملية تتم من جهاز الصيدلية فقط (استيراد النسخ وإعداد المزامنة).');
+    }
     const body = req.method === 'DELETE' ? {} : await readBody(req, 1_000_000);
     const id = `${Date.now()}-${randomBytes(4).toString('hex')}`;
     const user = currentUser();
-    setSetting(db, `inbox:${id}`, JSON.stringify({ method: req.method, path, body, user_name: user?.name || null, at: now(), status: 'pending' }));
+    setSetting(db, `inbox:${id}`, JSON.stringify({ method: req.method, path, body, user_name: user?.name || null, admin: isAdmin && !QUEUEABLE.test(path), at: now(), status: 'pending' }));
     return { queued: true, id, message: '⏳ سُجّل الطلب. يُنفَّذ في الصيدلية عند المزامنة القادمة (خلال دقائق) ثم يظهر هنا.' };
   }
   return { mirrorWrite, info: () => ({ mirror, sync_last_at: mirror ? getSetting(db, 'sync_last_at', null) : null, pending: mirror ? inbox().length : 0 }) };
@@ -181,7 +186,7 @@ export function createSyncClient(db, { getPort, internalToken, fetchImpl = fetch
       let ok = false;
       let error = null;
       try {
-        if (!QUEUEABLE.test(item.path) && !ADMIN_QUEUEABLE.test(item.path)) throw new Error('نوع الطلب غير مسموح');
+        if (!QUEUEABLE.test(item.path) && !(item.admin && !NEVER_QUEUED.test(item.path))) throw new Error('نوع الطلب غير مسموح');
         const res = await fetch(`http://127.0.0.1:${getPort()}${item.path}`, { method: item.method, headers: { 'Content-Type': 'application/json', 'x-internal-token': internalToken, 'x-internal-user': encodeURIComponent(item.user_name || 'المحاسب') },
           body: item.method === 'DELETE' ? undefined : JSON.stringify(item.body || {}) });
         const data = await res.json().catch(() => null);

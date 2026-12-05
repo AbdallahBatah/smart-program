@@ -217,8 +217,15 @@ async function boot() {
       const when = session.sync_last_at ? new Date(`${session.sync_last_at.replace(' ', 'T')}Z`).toLocaleString('ar-JO', { dateStyle: 'short', timeStyle: 'short' }) : 'لم يصل بعد';
       const pendingBtn = h('button', { class: 'btn small', type: 'button', onclick: openMirrorPending }, `طلبات بانتظار الصيدلية: ${session.pending || 0}`);
       window.addEventListener('mirror-queued', async () => { try { pendingBtn.textContent = `طلبات بانتظار الصيدلية: ${(await api.get('/api/mirror/pending')).length}`; } catch { /* يبقى العدد السابق */ } });
+      if (isAdmin()) {
+        window.__mirrorWarn = () => confirmDialog({
+          title: 'تنبيه: أنت على نسخة الويب',
+          message: 'هذه العملية لا تُنفَّذ هنا مباشرة: تُسجَّل طلباً ويُنفّذها جهاز الصيدلية عند المزامنة القادمة، ثم تظهر نتيجتها هنا. قد تُرفض هناك إذا تغيّر الرصيد أو البيانات في الأثناء، وتجد الطلب وسبب رفضه في «طلبات بانتظار الصيدلية». البيع المباشر للزبون يبقى من جهاز الصيدلية أفضل. هل تتابع؟',
+          confirmLabel: 'متابعة',
+        });
+      }
       document.body.prepend(h('div', { class: 'mirror-bar' }, h('b', {}, 'نسخة المتابعة'), h('span', {}, `آخر تحديث من الصيدلية: ${when}`),
-        h('span', { class: 'muted-light' }, 'للمشاهدة والتقارير وإدخال القيود والسندات، وتعديل الإعدادات للمدير (تُنفَّذ في الصيدلية خلال دقائق). البيع والمشتريات من جهاز الصيدلية.'), pendingBtn));
+        h('span', { class: 'muted-light' }, 'للمشاهدة والتقارير وإدخال القيود والسندات. للمدير كل العمليات، وتُنفَّذ في جهاز الصيدلية عند المزامنة.'), pendingBtn));
     }
     if (session.ephemeral_storage) {
       document.body.prepend(h('div', { style: 'background:#b42318;color:#fff;padding:10px 14px;font-weight:700;text-align:center' },

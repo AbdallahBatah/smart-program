@@ -30,8 +30,24 @@ export async function einvoicePage(view) {
   const filter = () => ({ from: from.value, to: to.value, methods: [...chosen], party: party.value, returns: returns.checked });
   const kpi = (label, s, cls = '', sub = '') => h('div', { class: `kpi ${cls}` }, h('small', {}, label), h('b', { class: 'num' }, s.count.toLocaleString('en')), h('span', {}, sub || money(s.total_fils)));
 
+  const jobBox = h('div', {});
+  const STATUS = { running: ['info', 'جارٍ'], done: ['ok', 'اكتمل'], stopped: ['warn', 'توقف'] };
+  async function showJob() {
+    let j;
+    try { j = await api.get('/api/jofotara/job'); } catch { return; }
+    if (!j || !STATUS[j.status]) return setChildren(jobBox);
+    const when = (iso) => (iso ? new Date(iso).toLocaleString('ar-JO', { dateStyle: 'short', timeStyle: 'short' }) : '');
+    setChildren(jobBox, h('section', { class: 'card' },
+      h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, h('h3', {}, 'آخر ترحيل في الخلفية'), h('span', { class: `tag ${STATUS[j.status][0]}` }, STATUS[j.status][1]),
+        h('span', { class: 'muted' }, `${formatDate(j.filter.from)} - ${formatDate(j.filter.to)} · بدأ ${when(j.started_at)}${j.user_name ? ` · ${j.user_name}` : ''}`)),
+      h('p', {}, `أُرسلت ${Number(j.sent).toLocaleString('en')} فاتورة${j.failed ? `، ورُفضت ${j.failed}` : ''}${j.finished_at ? ` · انتهى ${when(j.finished_at)}` : ''}.`),
+      j.stop ? h('p', { class: 'ai-error' }, j.stop) : null,
+      j.errors?.length ? h('table', { class: 'mini' }, h('tbody', {}, ...j.errors.slice(0, 10).map((x) => h('tr', {}, h('td', { class: 'num' }, x.number || ''), h('td', {}, x.error || ''))))) : null));
+  }
+
   async function show() {
     if (running) return;
+    showJob();
     let d;
     try {
       d = await api.get(`/api/jofotara/batch?${new URLSearchParams({ ...filter(), methods: [...chosen].join(',') })}`);
@@ -43,7 +59,7 @@ export async function einvoicePage(view) {
     setChildren(party, h('option', { value: '' }, 'كل الحسابات'), ...d.parties.map((n) => h('option', { value: n, selected: n === keep }, n)));
     const s = d.summary;
     const todo = s.ready.count + s.failed.count;
-    const sendBtn = h('button', { class: 'btn primary', type: 'button', disabled: !todo || !d.ready || session.mirror, onclick: () => run(todo, s.ready.total_fils + s.failed.total_fils) },
+    const sendBtn = h('button', { class: 'btn primary', type: 'button', disabled: !todo || !d.ready, onclick: () => run(todo, s.ready.total_fils + s.failed.total_fils) },
       `ترحيل ${todo.toLocaleString('en')} فاتورة إلى الفوترة`);
     setChildren(result,
       h('div', { class: 'kpis' },
@@ -54,7 +70,7 @@ export async function einvoicePage(view) {
         kpi('مستثناة بطريقة الدفع', s.excluded),
         s.empty.count ? kpi('بلا قيمة', s.empty, '', 'لا تُرسل') : null),
       !d.ready ? h('p', { class: 'ai-error' }, 'بيانات الربط مع نظام الفوترة غير مكتملة. أكملها من التعريفات ← «الربط مع نظام الفوترة الوطني».') : null,
-      session.mirror ? h('p', { class: 'muted' }, 'هذه نسخة المتابعة: الترحيل إلى الفوترة يتم من جهاز الصيدلية.') : null,
+      session.mirror ? h('p', { class: 'muted' }, 'أنت على نسخة الويب: الترحيل يُطلب من هنا ويُنفّذه جهاز الصيدلية عند المزامنة القادمة، وتظهر نتيجته في بطاقة «آخر ترحيل» بعد المزامنة التي تليها.') : null,
       h('div', { style: 'display:flex;gap:10px;align-items:center;margin:10px 0' }, sendBtn,
         h('span', { class: 'muted' }, 'المرحَّل سابقاً لا يُرسل ثانية. الإرسال إلى دائرة الضريبة لا يُتراجع عنه.')),
       d.rows.length ? h('div', { class: 'table-wrap' }, h('table', { 'data-sortable': '', style: 'width:100%' },
@@ -79,6 +95,16 @@ export async function einvoicePage(view) {
       confirmLabel: 'ترحيل',
     });
     if (!ok) return;
+    if (session.mirror) {
+      // من الويب: يُسجَّل طلباً، وجهاز الصيدلية يرحّل الفترة كلها في الخلفية.
+      try {
+        await api.post('/api/jofotara/batch-run', f);
+      } catch (err) {
+        setChildren(progress, h('section', { class: 'card' }, h('h3', {}, err.status === 202 ? 'سُجّل طلب الترحيل' : 'تعذر طلب الترحيل'),
+          h('p', { class: err.status === 202 ? '' : 'ai-error' }, err.status === 202 ? 'يبدأ جهاز الصيدلية الترحيل عند المزامنة القادمة. عُد إلى هذه الشاشة بعد دقائق واضغط «عرض الفواتير» لترى النتيجة.' : err.message)));
+      }
+      return;
+    }
     running = true; stopAsked = false;
     let cursor = '0:0'; let sent = 0; let tried = 0; const failed = []; let stop = null;
     const stopBtn = h('button', { class: 'btn small danger', type: 'button', onclick: () => { stopAsked = true; stopBtn.disabled = true; stopBtn.textContent = 'يتوقف بعد الدفعة الحالية…'; } }, 'إيقاف');
@@ -116,6 +142,6 @@ export async function einvoicePage(view) {
         h('label', { class: 'check' }, returns, 'مع مرتجعات المبيعات')),
       h('div', { style: 'margin-top:10px' }, h('div', { class: 'muted', style: 'margin-bottom:4px' }, 'طرق الدفع التي تُرحَّل (الفاتورة تُرحَّل إذا كانت كل طرق دفعها مختارة)'), methodBox),
       h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn', type: 'button', onclick: show }, 'عرض الفواتير'))),
-    progress, result);
+    progress, jobBox, result);
   show();
 }

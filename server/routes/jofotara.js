@@ -263,15 +263,11 @@ export function registerJofotara(router, db, opts = {}) {
   });
 
   // يرحّل الدفعة التالية (حتى 25 فاتورة) بعد المؤشر. كل فاتورة تُجرَّب مرة واحدة في الجولة، والمرفوضة تبقى بسببها.
-  router.post('/api/jofotara/batch', async ({ req }) => {
-    adminOnly();
-    const b = await readJson(req);
-    const f = batchFilter(b);
-    if (!ready(cfg())) throw bad('أكمل بيانات الربط مع نظام الفوترة في التعريفات أولاً.');
-    const [rank, after] = String(b.cursor || '0:0').split(':').map(Number);
+  async function runChunk(f, cursor, limit) {
+    const [rank, after] = String(cursor || '0:0').split(':').map(Number);
     const order = (d) => [d.type === 'sale' ? 0 : 1, d.id];
     const todo = batchDocs(f).filter((d) => (d.state === 'ready' || d.state === 'failed') && (order(d)[0] > rank || (order(d)[0] === rank && d.id > after)));
-    const chunk = todo.slice(0, Math.min(25, Math.max(1, Number(b.limit) || 25)));
+    const chunk = todo.slice(0, Math.min(25, Math.max(1, Number(limit) || 25)));
     const results = [];
     let stop = null;
     for (const d of chunk) {
@@ -291,6 +287,52 @@ export function registerJofotara(router, db, opts = {}) {
       tried: results.length, sent: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).map((r) => ({ number: r.number, error: r.error })),
       cursor: last ? order(last).join(':') : `${rank}:${after}`, remaining: stop ? todo.length - results.filter((r) => r.ok).length : todo.length - results.length, stop,
     };
+  }
+  router.post('/api/jofotara/batch', async ({ req }) => {
+    adminOnly();
+    const b = await readJson(req);
+    const f = batchFilter(b);
+    if (!ready(cfg())) throw bad('أكمل بيانات الربط مع نظام الفوترة في التعريفات أولاً.');
+    return runChunk(f, b.cursor, b.limit);
+  });
+
+  // ترحيل كامل في الخلفية: يطلبه المدير من الويب فيُنفَّذ في جهاز الصيدلية، وحالته تُحفظ وتُزامَن ليراها من الويب.
+  const mirror = (opts.env || process.env).APP_ROLE === 'mirror';
+  const job = () => { try { return JSON.parse(getSetting(db, 'einv_job', 'null')); } catch { return null; } };
+  const saveJob = (j) => setSetting(db, 'einv_job', JSON.stringify(j));
+  let active = false;
+  let stopAsked = false;
+  // ترحيل انقطع بإغلاق البرنامج: يُعلَّم متوقفاً (على جهاز الصيدلية فقط؛ نسخة المتابعة تعرض ما وصلها).
+  if (!mirror) { try { const j = job(); if (j?.status === 'running') saveJob({ ...j, status: 'stopped', stop: 'أُغلق البرنامج أثناء الترحيل. أعد الترحيل لإكمال الباقي.' }); } catch { /* قاعدة لم تُجهَّز بعد */ } }
+  router.get('/api/jofotara/job', () => { adminOnly(); return job() || { status: 'none' }; });
+  router.post('/api/jofotara/job/stop', () => { adminOnly(); stopAsked = true; return { ok: true }; });
+  router.post('/api/jofotara/batch-run', async ({ req }) => {
+    adminOnly();
+    const f = batchFilter(await readJson(req));
+    if (!ready(cfg())) throw bad('أكمل بيانات الربط مع نظام الفوترة في التعريفات أولاً.');
+    if (active) throw bad('ترحيل آخر جارٍ الآن. انتظر انتهاءه أو أوقفه.');
+    active = true; stopAsked = false;
+    const state = { status: 'running', filter: f, user_name: currentUserName(), started_at: new Date().toISOString(), finished_at: null, tried: 0, sent: 0, failed: 0, errors: [], stop: null };
+    saveJob(state);
+    (async () => {
+      let cursor = '0:0';
+      try {
+        while (!stopAsked) {
+          const r = await runChunk(f, cursor, 25);
+          cursor = r.cursor;
+          state.tried += r.tried; state.sent += r.sent; state.failed += r.failed.length;
+          state.errors = [...state.errors, ...r.failed].slice(0, 30);
+          if (r.stop) { state.stop = r.stop; break; }
+          if (!r.tried) break;
+          saveJob(state);
+        }
+      } catch (err) { state.stop = err.message; }
+      state.status = state.stop || stopAsked ? 'stopped' : 'done';
+      state.finished_at = new Date().toISOString();
+      active = false;
+      try { saveJob(state); } catch { /* أُغلقت القاعدة */ }
+    })();
+    return { started: true };
   });
 
   router.get('/api/jofotara/log/:id', ({ params }) => all("SELECT datetime(at, 'localtime') AS at, http_status, status, message, user_name FROM einv_log WHERE document_id = ? ORDER BY id DESC LIMIT 20", intParam(params.id)));

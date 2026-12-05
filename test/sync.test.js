@@ -16,7 +16,10 @@ test('ترحيل كامل ثم تغييرات، وإدخال المحاسب عل
   const mirror = createApp(mirrorDb, { env: { APP_ROLE: 'mirror', SYNC_KEY: KEY } });
   const mirrorBase = await listen(mirror);
   const shopDb = openDb(':memory:');
-  const shop = createApp(shopDb, { env: {} });
+  // ردّ وهمي من نظام الفوترة: لا اتصال حقيقي بدائرة الضريبة في الاختبار.
+  const einvSent = [];
+  const fetchImpl = async (url, init) => { einvSent.push(url); return { ok: true, status: 200, json: async () => ({ EINV_RESULTS: { status: 'PASS', ERRORS: [] }, EINV_STATUS: 'SUBMITTED', EINV_QR: 'QR==' }) }; };
+  const shop = createApp(shopDb, { env: {}, fetchImpl });
   const shopBase = await listen(shop);
   const s = api(shopBase);
   const m = api(mirrorBase);
@@ -84,7 +87,9 @@ test('ترحيل كامل ثم تغييرات، وإدخال المحاسب عل
     // المدير يعدّل إعدادات الفوترة والربط من الويب: تُحفظ طلباً وتُنفَّذ في الصيدلية، والمحاسب لا يستطيع.
     const webAdmin = (await m('POST', '/api/login', { username: 'admin', password: 'secret12' })).headers.get('set-cookie').split(';')[0];
     assert.equal((await m('PUT', '/api/jofotara/settings', { tin: '999' }, as(acc))).status, 403);
-    assert.equal((await m('POST', '/api/sales', { lines: [] }, as(webAdmin))).status, 403);
+    assert.equal((await m('POST', '/api/suppliers', { name: 'من المحاسب' }, as(acc))).status, 403);
+    assert.equal((await m('POST', '/api/import/smart-dump', {}, as(webAdmin))).status, 403);
+    assert.equal((await m('POST', '/api/suppliers', { name: 'مورد من الويب' }, as(webAdmin))).status, 202);
     const set = await m('PUT', '/api/jofotara/settings', { client_id: 'cid-web', secret: 'web-secret', income_source: '16683693', tin: '12345678', name: 'صيدلية عين كارم' }, as(webAdmin));
     assert.equal(set.status, 202);
     assert.equal((await m('PUT', '/api/settings', { pharmacy_name: 'صيدلية من الويب' }, as(webAdmin))).status, 202);
@@ -99,6 +104,25 @@ test('ترحيل كامل ثم تغييرات، وإدخال المحاسب عل
     const webSettings = (await m('GET', '/api/jofotara/settings', null, as(webAdmin))).body;
     assert.equal(webSettings.client_id, 'cid-web');
     assert.equal(webSettings.ready, true);
+    assert.equal(shopDb.prepare("SELECT COUNT(*) AS n FROM suppliers WHERE name = 'مورد من الويب'").get().n, 1);
+
+    // المدير يطلب ترحيل الفواتير إلى الفوترة من الويب: ينفّذه جهاز الصيدلية في الخلفية وتعود حالته.
+    assert.equal((await s('POST', '/api/sales', { lines: [{ item_id: item.id, lot_id: lot, qty: '1' }] }, as(admin))).status, 200);
+    const day = shopDb.prepare("SELECT doc_date FROM documents WHERE type = 'sale' AND status = 'posted' LIMIT 1").get().doc_date;
+    {
+      const before = einvSent.length;
+      assert.equal((await m('POST', '/api/jofotara/batch-run', { from: day, to: day, methods: ['cash', 'card'] }, as(webAdmin))).status, 202);
+      assert.equal((await m('POST', '/api/jofotara/batch', { from: day, to: day, methods: ['cash'] }, as(webAdmin))).status, 403);
+      await s('POST', '/api/sync-client/run', {}, as(admin));
+      for (let i = 0; i < 50 && (await s('GET', '/api/jofotara/job', null, as(admin))).body.status === 'running'; i++) await new Promise((r) => setTimeout(r, 20));
+      const job = (await s('GET', '/api/jofotara/job', null, as(admin))).body;
+      assert.equal(job.status, 'done');
+      assert.equal(job.sent, einvSent.length - before);
+      assert.ok(job.sent >= 1);
+      await s('POST', '/api/sync-client/run', {}, as(admin));
+      assert.equal((await m('GET', '/api/jofotara/job', null, as(webAdmin))).body.status, 'done');
+      assert.equal(mirrorDb.prepare("SELECT COUNT(*) AS n FROM documents WHERE einv_status = 'SUBMITTED'").get().n, job.sent);
+    }
 
     // المفتاح مطلوب
     assert.equal((await m('POST', '/api/sync/push', { reset: true }, { 'x-sync-key': 'wrong-key-0123456789' })).status, 401);

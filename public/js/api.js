@@ -21,7 +21,13 @@ async function offline(method, path, body) {
   throw new ApiError('تعذّر الاتصال بالخادم. تأكد من الإنترنت ثم أعد المحاولة.');
 }
 
+// المدير على نسخة الويب: تحذير واحد في الجلسة قبل أول عملية تُنفَّذ في جهاز الصيدلية، ثم القرار له.
+const NO_WARN = /^\/api\/(login|logout|ai|mirror|sync|cash\/(vouchers|categories)|accounting|accounts\/opening|cheques)(\/|$)/;
 async function request(method, path, body) {
+  if (method !== 'GET' && window.__mirrorWarn && !window.__mirrorWarned && !NO_WARN.test(path)) {
+    if (!(await window.__mirrorWarn())) throw new ApiError('أُلغيت العملية', null, 0);
+    window.__mirrorWarned = true;
+  }
   let res;
   try {
     res = await fetch(path, {
