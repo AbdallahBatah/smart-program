@@ -1,6 +1,6 @@
 {
   "name": "smart-program",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "private": true,
   "description": "نظام إدارة صيدلية: مواد، مشتريات، مبيعات",
   "type": "module",

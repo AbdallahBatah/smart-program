@@ -218,7 +218,7 @@ async function boot() {
       const pendingBtn = h('button', { class: 'btn small', type: 'button', onclick: openMirrorPending }, `طلبات بانتظار الصيدلية: ${session.pending || 0}`);
       window.addEventListener('mirror-queued', async () => { try { pendingBtn.textContent = `طلبات بانتظار الصيدلية: ${(await api.get('/api/mirror/pending')).length}`; } catch { /* يبقى العدد السابق */ } });
       document.body.prepend(h('div', { class: 'mirror-bar' }, h('b', {}, 'نسخة المتابعة'), h('span', {}, `آخر تحديث من الصيدلية: ${when}`),
-        h('span', { class: 'muted-light' }, 'للمشاهدة والتقارير وإدخال القيود والسندات. البيع والمشتريات من جهاز الصيدلية.'), pendingBtn));
+        h('span', { class: 'muted-light' }, 'للمشاهدة والتقارير وإدخال القيود والسندات، وتعديل الإعدادات للمدير (تُنفَّذ في الصيدلية خلال دقائق). البيع والمشتريات من جهاز الصيدلية.'), pendingBtn));
     }
     if (session.ephemeral_storage) {
       document.body.prepend(h('div', { style: 'background:#b42318;color:#fff;padding:10px 14px;font-weight:700;text-align:center' },

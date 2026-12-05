@@ -18,6 +18,8 @@ const LOCAL_SETTING = (key) => /^(sync_|inbox:)/.test(key) || key === 'jofotara_
 const NAME = /^[a-z_][a-z0-9_]*$/;
 const now = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 // ما يُسمح للمحاسب بإدخاله من الخادم: سندات القبض والصرف وتصنيفاتها، القيود والحسابات، الأرصدة الافتتاحية، الشيكات.
+// إعدادات يعدّلها المدير وحده من الويب: الفوترة والربط، الإعدادات العامة، وتعريف شركات التأمين. تُنفَّذ في الصيدلية كغيرها.
+export const ADMIN_QUEUEABLE = /^\/api\/(settings|jofotara\/settings|insurance\/(sale-settings|companies)|loyalty\/settings)(\/|$)/;
 export const QUEUEABLE = /^\/api\/(cash\/(vouchers|categories)|accounting\/|accounts\/opening|cheques)(\/|$)/;
 const tableExists = (db, t) => { try { db.prepare(`SELECT 1 FROM ${t} LIMIT 1`).all(); return true; } catch { return false; } };
 
@@ -110,7 +112,12 @@ export function registerSync(router, db, env) {
     const row = getSetting(db, key);
     if (!row) return { ok: true };
     if (b.ok) db.prepare('DELETE FROM settings WHERE key = ?').run(key);
-    else setSetting(db, key, JSON.stringify({ ...JSON.parse(row), status: 'failed', error: String(b.error || 'تعذر التنفيذ').slice(0, 300) }));
+    else {
+      // طلب فشل تنفيذه: يبقى للعرض بلا محتواه إن كان إعدادات (قد يحمل المفتاح السري للفوترة).
+      const item = JSON.parse(row);
+      if (ADMIN_QUEUEABLE.test(item.path)) item.body = {};
+      setSetting(db, key, JSON.stringify({ ...item, status: 'failed', error: String(b.error || 'تعذر التنفيذ').slice(0, 300) }));
+    }
     return { ok: true };
   });
 
@@ -128,7 +135,10 @@ export function registerSync(router, db, env) {
   async function mirrorWrite(req, path) {
     if (!mirror || req.method === 'GET') return null;
     if (/^\/api\/(sync|mirror|ai)\//.test(path) || ['/api/login', '/api/logout'].includes(path)) return null;
-    if (!QUEUEABLE.test(path)) throw new HttpError(403, 'هذه نسخة المتابعة: للمشاهدة والتقارير وإدخال القيود والسندات فقط. البيع والمشتريات والمواد والإعدادات من جهاز الصيدلية.');
+    const me = currentUser();
+    const adminSetting = ADMIN_QUEUEABLE.test(path);
+    if (adminSetting && me && me.role !== 'admin') throw new HttpError(403, 'تعديل الإعدادات من الويب للمدير فقط.');
+    if (!QUEUEABLE.test(path) && !adminSetting) throw new HttpError(403, 'هذه نسخة المتابعة: للمشاهدة والتقارير وإدخال القيود والسندات، وتعديل الإعدادات للمدير. البيع والمشتريات والمواد من جهاز الصيدلية.');
     const body = req.method === 'DELETE' ? {} : await readBody(req, 1_000_000);
     const id = `${Date.now()}-${randomBytes(4).toString('hex')}`;
     const user = currentUser();
@@ -171,7 +181,7 @@ export function createSyncClient(db, { getPort, internalToken, fetchImpl = fetch
       let ok = false;
       let error = null;
       try {
-        if (!QUEUEABLE.test(item.path)) throw new Error('نوع الطلب غير مسموح');
+        if (!QUEUEABLE.test(item.path) && !ADMIN_QUEUEABLE.test(item.path)) throw new Error('نوع الطلب غير مسموح');
         const res = await fetch(`http://127.0.0.1:${getPort()}${item.path}`, { method: item.method, headers: { 'Content-Type': 'application/json', 'x-internal-token': internalToken, 'x-internal-user': encodeURIComponent(item.user_name || 'المحاسب') },
           body: item.method === 'DELETE' ? undefined : JSON.stringify(item.body || {}) });
         const data = await res.json().catch(() => null);

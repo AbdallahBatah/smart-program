@@ -101,8 +101,11 @@ export function registerJofotara(router, db, opts = {}) {
   // الإعدادات. المفتاح السري لا يُعاد إلى المتصفح أبداً: يُعرض فقط هل هو محفوظ.
   router.get('/api/jofotara/settings', () => {
     const c = cfg();
+    // المفتاح السري لا يغادر جهاز الصيدلية. علامة «محفوظ» تُزامَن حتى تعرف نسخة المتابعة أن الربط مكتمل.
+    if (c.secret && getSetting(db, 'jofotara_secret_set', '') !== '1') setSetting(db, 'jofotara_secret_set', '1');
+    const hasSecret = !!c.secret || getSetting(db, 'jofotara_secret_set', '') === '1';
     return {
-      client_id: c.clientId, has_secret: !!c.secret, income_source: c.incomeSource, tin: c.tin, name: c.name, zero_category: c.zeroCategory, ready: ready(c),
+      client_id: c.clientId, has_secret: hasSecret, income_source: c.incomeSource, tin: c.tin, name: c.name, zero_category: c.zeroCategory, ready: ready({ ...c, secret: hasSecret }),
       methods: rules().methods, party_mode: rules().mode, parties: JSON.parse(getSetting(db, 'jofotara_parties', '[]') || '[]'),
       unsent: eligible().length, skipped: pending().length - eligible().length,
       rejected: one("SELECT COUNT(*) AS n FROM documents WHERE einv_status = 'NOT_SUBMITTED' AND status = 'posted'").n,
@@ -115,8 +118,8 @@ export function registerJofotara(router, db, opts = {}) {
     const clean = (v, max = 200) => String(v ?? '').trim().slice(0, max);
     if (b.client_id !== undefined) setSetting(db, 'jofotara_client_id', clean(b.client_id));
     // حقل المفتاح الفارغ يعني «أبقِ المحفوظ».
-    if (clean(b.secret, 4000)) setSetting(db, 'jofotara_secret', clean(b.secret, 4000));
-    if (b.clear_secret) setSetting(db, 'jofotara_secret', '');
+    if (clean(b.secret, 4000)) { setSetting(db, 'jofotara_secret', clean(b.secret, 4000)); setSetting(db, 'jofotara_secret_set', '1'); }
+    if (b.clear_secret) { setSetting(db, 'jofotara_secret', ''); setSetting(db, 'jofotara_secret_set', ''); }
     if (b.income_source !== undefined) {
       if (b.income_source && !/^\d+$/.test(clean(b.income_source))) throw bad('تسلسل مصدر الدخل أرقام فقط', 'income_source');
       setSetting(db, 'jofotara_income_source', clean(b.income_source));
@@ -256,7 +259,7 @@ export function registerJofotara(router, db, opts = {}) {
     for (const s of ['ready', 'failed', 'sent', 'smart', 'excluded', 'empty']) summary[s] = { count: 0, total_fils: 0 };
     for (const d of docs) { summary[d.state].count += 1; summary[d.state].total_fils += d.total_fils; }
     const parties = all(`SELECT DISTINCT party_name AS name FROM documents WHERE type IN ('sale','sale_return') AND status = 'posted' AND doc_date BETWEEN ? AND ? AND party_name IS NOT NULL AND party_name <> '' ORDER BY 1 LIMIT 1000`, f.from, f.to).map((r) => r.name);
-    return { ready: ready(cfg()), summary, parties, rows: docs.filter((d) => d.state === 'ready' || d.state === 'failed').slice(0, 300) };
+    return { ready: ready({ ...cfg(), secret: cfg().secret || getSetting(db, 'jofotara_secret_set', '') === '1' }), summary, parties, rows: docs.filter((d) => d.state === 'ready' || d.state === 'failed').slice(0, 300) };
   });
 
   // يرحّل الدفعة التالية (حتى 25 فاتورة) بعد المؤشر. كل فاتورة تُجرَّب مرة واحدة في الجولة، والمرفوضة تبقى بسببها.

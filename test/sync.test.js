@@ -81,6 +81,25 @@ test('ترحيل كامل ثم تغييرات، وإدخال المحاسب عل
     await s('DELETE', `/api/documents/${sale.id}`, null, as(admin));
     await s('POST', '/api/sync-client/run', {}, as(admin));
     assert.equal(mirrorDb.prepare("SELECT status FROM documents WHERE id = ?").get(sale.id)?.status !== 'posted', true);
+    // المدير يعدّل إعدادات الفوترة والربط من الويب: تُحفظ طلباً وتُنفَّذ في الصيدلية، والمحاسب لا يستطيع.
+    const webAdmin = (await m('POST', '/api/login', { username: 'admin', password: 'secret12' })).headers.get('set-cookie').split(';')[0];
+    assert.equal((await m('PUT', '/api/jofotara/settings', { tin: '999' }, as(acc))).status, 403);
+    assert.equal((await m('POST', '/api/sales', { lines: [] }, as(webAdmin))).status, 403);
+    const set = await m('PUT', '/api/jofotara/settings', { client_id: 'cid-web', secret: 'web-secret', income_source: '16683693', tin: '12345678', name: 'صيدلية عين كارم' }, as(webAdmin));
+    assert.equal(set.status, 202);
+    assert.equal((await m('PUT', '/api/settings', { pharmacy_name: 'صيدلية من الويب' }, as(webAdmin))).status, 202);
+    assert.equal(JSON.stringify((await m('GET', '/api/mirror/pending', null, as(webAdmin))).body).includes('web-secret'), false);
+    await s('POST', '/api/sync-client/run', {}, as(admin));
+    assert.equal(shopDb.prepare("SELECT value FROM settings WHERE key = 'jofotara_secret'").get().value, 'web-secret');
+    assert.equal(shopDb.prepare("SELECT value FROM settings WHERE key = 'pharmacy_name'").get().value, 'صيدلية من الويب');
+    await s('GET', '/api/jofotara/settings', null, as(admin));
+    await s('POST', '/api/sync-client/run', {}, as(admin));
+    // المفتاح السري لا يبقى على الخادم، لكن نسخة المتابعة تعرف أن الربط مكتمل.
+    assert.equal(mirrorDb.prepare("SELECT COUNT(*) AS n FROM settings WHERE value LIKE '%web-secret%'").get().n, 0);
+    const webSettings = (await m('GET', '/api/jofotara/settings', null, as(webAdmin))).body;
+    assert.equal(webSettings.client_id, 'cid-web');
+    assert.equal(webSettings.ready, true);
+
     // المفتاح مطلوب
     assert.equal((await m('POST', '/api/sync/push', { reset: true }, { 'x-sync-key': 'wrong-key-0123456789' })).status, 401);
     assert.equal((await api(shopBase)('POST', '/api/sync/push', { reset: true }, { 'x-sync-key': KEY })).status, 404);
