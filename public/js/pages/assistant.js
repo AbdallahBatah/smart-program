@@ -5,6 +5,7 @@ import { AI_NOTE } from '../ai-tools.js';
 import { openItemCard } from './item-card.js';
 import { openMovements } from './item-tools.js';
 import { chart } from '../chart.js';
+import { session } from '../auth-ui.js';
 
 const boxes = (n) => (Math.round(n * 100) / 100).toLocaleString('en');
 
@@ -117,6 +118,27 @@ export async function assistantPage(view) {
     }
     board.style.opacity = '';
     if (turn !== loads) return;
+    // للمدير: مبيعات كل وردية لكل يوم (الصباحية 7 ص - 4 م، المسائية 4 م - 1 بعد منتصف الليل).
+    const shiftCard = h('section', { class: 'card', hidden: true });
+    if (session.user?.role === 'admin' || !session.has_users) {
+      const q = p || (() => { const t = new Date(); const f = new Date(t.getTime() - 13 * 86400000); const iso = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; return { from: iso(f), to: iso(t) }; })();
+      api.get(`/api/reports-x/shifts?from=${q.from}&to=${q.to}`).then((r) => {
+        if (turn !== loads) return;
+        const jod = (n) => n.toLocaleString('en', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+        const tot = r.totals;
+        const all = tot.morning_fils + tot.evening_fils + tot.unknown_fils;
+        const share = (v) => (all ? ` (${((v * 100) / all).toFixed(0)}%)` : '');
+        shiftCard.hidden = false;
+        setChildren(shiftCard, h('h3', {}, `مبيعات كل وردية لكل يوم: ${formatDate(r.from)} - ${formatDate(r.to)}`),
+          h('p', { class: 'muted' }, `الصباحية (7 ص - 4 م): ${money(tot.morning_fils)}${share(tot.morning_fils)} في ${tot.morning_count.toLocaleString('en')} فاتورة · المسائية (4 م - 1 ص): ${money(tot.evening_fils)}${share(tot.evening_fils)} في ${tot.evening_count.toLocaleString('en')} فاتورة`),
+          chart({ labels: r.days.map((x) => `${x.date.slice(8)}/${x.date.slice(5, 7)}`), series: [
+            { name: 'الوردية الصباحية (دينار)', type: 'bar', values: r.days.map((x) => x.morning_fils / 1000), format: jod },
+            { name: 'الوردية المسائية (دينار)', type: 'bar', values: r.days.map((x) => x.evening_fils / 1000), format: jod },
+            ...(tot.unknown_fils ? [{ name: 'بلا وقت مسجَّل (دينار)', type: 'bar', values: r.days.map((x) => x.unknown_fils / 1000), format: jod }] : [])] }),
+          ...(r.users.length ? [h('table', { class: 'mini', style: 'margin-top:8px' }, h('thead', {}, h('tr', {}, h('th', {}, 'المستخدم'), h('th', {}, 'الصباحية'), h('th', {}, 'المسائية'), h('th', {}, 'الفواتير'))),
+            h('tbody', {}, ...r.users.slice(0, 12).map((u) => h('tr', {}, h('td', {}, u.user_name), h('td', { class: 'num' }, money(u.morning_fils)), h('td', { class: 'num' }, money(u.evening_fils)), h('td', { class: 'num' }, u.count.toLocaleString('en'))))))] : []));
+      }).catch(() => {});
+    }
     aiState.className = `tag ${d.ai_enabled ? 'ok' : 'warn'}`;
     aiState.textContent = d.ai_enabled ? 'الذكاء الاصطناعي مفعّل' : 'الذكاء الاصطناعي غير مفعّل';
     const table = (rows, cols, empty) => (rows.length
@@ -139,6 +161,7 @@ export async function assistantPage(view) {
           chart({ labels: d.days.map((x) => `${x.date.slice(8)}/${x.date.slice(5, 7)}`), series: [
             { name: 'المبيعات (دينار)', type: 'bar', values: d.days.map((x) => x.total_fils / 1000), format: (n) => n.toLocaleString('en', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) },
             { name: 'عدد الفواتير', type: 'line', axis: 'right', values: d.days.map((x) => x.invoices), format: (n) => n.toLocaleString('en') }] })) : null,
+        shiftCard,
         h('section', { class: 'card' }, h('h3', {}, d.period ? 'الأكثر مبيعاً في الفترة' : 'الأكثر مبيعاً في 30 يوماً'),
           table(d.top_items, [{ cell: itemLink }, { cls: 'num', cell: (r) => boxes(r.boxes) }, { cls: 'num', cell: (r) => (r.total_fils === undefined ? '' : money(r.total_fils)) },
             { cell: (r) => h('button', { class: 'btn small', type: 'button', title: 'كشف حركة المادة', onclick: () => openMovements(r) }, 'الحركة') }], 'لا مبيعات بعد.'),

@@ -118,6 +118,7 @@ export function openDb(path = process.env.DB_PATH || join(here, '..', 'data', 'p
   if (version() < 15) runScript(db, readFileSync(join(here, 'migrations', '015-session-hash.sql'), 'utf8'), 15);
   if (version() < 16) runScript(db, readFileSync(join(here, 'migrations', '016-parties.sql'), 'utf8'), 16);
   if (version() < 17) runScript(db, readFileSync(join(here, 'migrations', '017-sales-delete.sql'), 'utf8'), 17);
+  if (version() < 18) runScript(db, readFileSync(join(here, 'migrations', '018-price-edit.sql'), 'utf8'), 18);
   return db;
 }
 

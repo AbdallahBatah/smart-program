@@ -110,7 +110,7 @@ test('تعريف الحسابات: القائمة السوداء وكلمة سر
   } finally { await close(); }
 });
 
-test('من لا يملك «كل الورديات» يرى مبيعات ورديته فقط', async () => {
+test('كل مستخدم يرى مبيعاته هو في يوم العمل، والمدير يرى المجموع وتفصيل كل مستخدم', async () => {
   const { call, sell, close } = await start();
   try {
     const old = (await sell()).body;
@@ -129,7 +129,27 @@ test('من لا يملك «كل الورديات» يرى مبيعات وردي�
     // للمرتجع: يصل لفاتورة قديمة برقمها الكامل فقط
     assert.equal((await call('GET', `/api/documents?type=sale&q=${old.number}`, null, ph)).body.rows.length, 1);
     assert.equal((await call('GET', '/api/sales/today', null, ph)).body.count, 1);
-    assert.equal((await call('GET', '/api/sales/today', null, admin)).body.count, 2);
+    const adminDay = (await call('GET', '/api/sales/today', null, admin)).body;
+    assert.equal(adminDay.count, 2);
+    assert.equal(adminDay.users.length, 2);
+    assert.equal(adminDay.users.find((u) => u.user_name === 'صيدلاني').count, 1);
+    const myDay = (await call('GET', '/api/sales/today', null, ph)).body;
+    assert.equal(myDay.mine, true);
+    assert.equal(myDay.users, undefined);
+    assert.equal(myDay.total_fils, mine.total_fils);
+    // مستخدم ثانٍ لا يرى مبيعات الأول، وملخص صندوقه له وحده.
+    await call('POST', '/api/users', { username: 'ph2', name: 'صيدلاني ثانٍ', password: 'secret12', role: 'pharmacist' }, admin);
+    const ph2 = cookieOf(await call('POST', '/api/login', { username: 'ph2', password: 'secret12' }));
+    assert.equal((await call('GET', '/api/sales/today', null, ph2)).body.count, 0);
+    assert.equal((await call('GET', '/api/documents?type=sale', null, ph2)).body.rows.length, 0);
+    const sumOf = (s) => s.rows.find((r) => r.key === 'sales').values.cash;
+    assert.equal(sumOf((await call('GET', '/api/cash-summary?shift=1', null, ph2)).body), 0);
+    assert.equal(sumOf((await call('GET', '/api/cash-summary?shift=1', null, ph)).body), mine.total_fils);
+    assert.equal(sumOf((await call('GET', '/api/cash-summary?shift=1', null, admin)).body), mine.total_fils + old.total_fils);
+    // تقرير الورديات للمدير فقط
+    assert.equal((await call('GET', '/api/reports-x/shifts', null, ph)).status, 403);
+    const sh = (await call('GET', '/api/reports-x/shifts', null, admin)).body;
+    assert.equal(sh.totals.morning_fils + sh.totals.evening_fils, mine.total_fils + old.total_fils);
     assert.equal((await call('GET', '/api/cash/drawer', null, ph)).body.closes.length, 0);
     assert.equal((await call('GET', '/api/cash-summary?from=2000-01-01&to=2099-01-01', null, ph)).body.mode, 'shift');
     assert.equal((await call('GET', '/api/reports-x/profit-loss', null, ph)).status, 403);
@@ -254,4 +274,45 @@ test('شركات التأمين: الإضافة والتعديل والحذف ل
     assert.equal((await call('DELETE', `/api/insurance/companies/${c.id}`, null, admin)).status, 200);
     assert.equal((await call('GET', '/api/insurance/companies', null, admin)).body.length, 0);
   } finally { close(); }
+});
+
+test('يوم العمل يبدأ 7 صباحاً: الصباحية حتى 4 م، والمسائية حتى ما بعد منتصف الليل تُحسب على اليوم نفسه', async () => {
+  const { businessDay, shiftOfDoc } = await import('../server/shift.js');
+  const db = openDb(':memory:');
+  const at = (local) => Date.parse(`${local}:00Z`) - 180 * 60000; // توقيت الأردن +3
+  assert.deepEqual(businessDay(db, at('2026-12-05T08:00')), { date: '2026-12-05', from: '2026-12-05 04:00:00', to: '2026-12-06 04:00:00', shift: 'morning' });
+  assert.equal(businessDay(db, at('2026-12-05T16:00')).shift, 'evening');
+  assert.equal(businessDay(db, at('2026-12-06T00:30')).date, '2026-12-05');
+  assert.equal(businessDay(db, at('2026-12-06T00:30')).shift, 'evening');
+  assert.equal(businessDay(db, at('2026-12-06T07:00')).date, '2026-12-06');
+  assert.deepEqual(shiftOfDoc(db, { legacy: 0, created_at: '2026-12-05 21:40:00', doc_date: '2026-12-05' }), { date: '2026-12-05', shift: 'evening' }); // 00:40 محلي
+  assert.deepEqual(shiftOfDoc(db, { legacy: 0, created_at: '2026-12-05 06:00:00', doc_date: '2026-12-05' }), { date: '2026-12-05', shift: 'morning' });
+  assert.deepEqual(shiftOfDoc(db, { legacy: 1, doc_date: '2026-12-04', doc_time: '06:51:20 م' }), { date: '2026-12-04', shift: 'evening' });
+  assert.deepEqual(shiftOfDoc(db, { legacy: 1, doc_date: '2026-12-04', doc_time: '12:10:00 ص' }), { date: '2026-12-03', shift: 'evening' });
+  assert.deepEqual(shiftOfDoc(db, { legacy: 1, doc_date: '2026-12-04', doc_time: '09:15:00 ص' }), { date: '2026-12-04', shift: 'morning' });
+});
+
+test('تعديل سعر المادة في فاتورة البيع: بالصلاحية، أقل أو أكثر، وبطاقة المادة لا تتغير', async () => {
+  const { call, sell, db, close } = await start();
+  try {
+    const cookieOf = (r) => r.headers.get('set-cookie').split(';')[0];
+    const admin = cookieOf(await call('POST', '/api/setup', { username: 'admin', name: 'مدير', password: 'secret12' }));
+    await call('POST', '/api/users', { username: 'ph1', name: 'صيدلاني', password: 'secret12', role: 'pharmacist' }, admin);
+    await call('POST', '/api/users', { username: 'cash1', name: 'كاشير', password: 'secret12', role: 'cashier' }, admin);
+    const ph = cookieOf(await call('POST', '/api/login', { username: 'ph1', password: 'secret12' }));
+    const cashier = cookieOf(await call('POST', '/api/login', { username: 'cash1', password: 'secret12' }));
+    const normal = (await sell({}, ph)).body;
+    const line = db.prepare('SELECT item_id, lot_id, price_fils FROM document_lines WHERE document_id = ?').get(normal.id);
+    const sale = (price, cookie) => call('POST', '/api/sales', { lines: [{ item_id: line.item_id, lot_id: line.lot_id, qty: '1', price_fils: price }] }, cookie);
+    const up = await sale(line.price_fils + 500, ph);
+    assert.equal(up.status, 200);
+    assert.equal(up.body.total_fils, normal.total_fils + 500);
+    const down = await sale(line.price_fils - 1000, ph);
+    assert.equal(down.body.total_fils, normal.total_fils - 1000);
+    assert.equal(db.prepare('SELECT price_fils FROM document_lines WHERE document_id = ?').get(down.body.id).price_fils, line.price_fils - 1000);
+    assert.equal((await sale(line.price_fils - 1000, cashier)).status, 403);
+    assert.equal((await sale(line.price_fils, cashier)).status, 200);
+    assert.equal((await sale(0, ph)).status, 400);
+    assert.equal(db.prepare('SELECT sale_fils FROM lots WHERE id = ?').get(line.lot_id).sale_fils, line.price_fils);
+  } finally { await close(); }
 });

@@ -1,10 +1,10 @@
-import { currentUser } from '../context.js';
+import { currentUser, currentUserName } from '../context.js';
 import { audit, getSetting, setSetting, tx } from '../db.js';
 import { bad, notFound, intParam, readJson, HttpError } from '../http.js';
 import { calcPurchase, calcSale, parseSaleQty, formatSaleQty } from '../../public/js/docs-calc.js';
 import { stockText } from './items.js';
 import { checkCreditParty } from './insights.js';
-import { seesAllShifts, shiftSince } from '../shift.js';
+import { seesAllShifts, shiftSince, businessDay, isAdminUser } from '../shift.js';
 
 export const PREFIX = { purchase: 'PUR', stock_in: 'IN', sale: 'SAL', sale_return: 'RSL', purchase_return: 'RPU', stock_out: 'OUT', dispose: 'DSP', stocktake: 'STK', receipt: 'RCV', payment: 'PAY' };
 export const TYPE_LABEL = {
@@ -267,6 +267,7 @@ export function registerDocuments(router, db) {
       if (age > user.edit_days) throw bad(user.edit_days ? `تعديل الفواتير مسموح لك خلال ${user.edit_days} يوم من تاريخها. هذه الفاتورة عمرها ${age} يوماً. راجع المدير.` : 'تعديل الفواتير مسموح لك في يومها فقط. راجع المدير.');
     }
 
+    const priceEdits = [];
     const lines = body.lines.map((raw, index) => {
       const n = index + 1;
       const item = db
@@ -301,10 +302,21 @@ export function registerDocuments(router, db) {
       const pct = Number(raw.discount_pct) || 0;
       if (pct < 0 || pct > 100) throw bad(`السطر ${n}: نسبة الخصم غير صحيحة`);
       if (pct > 0 && !item.is_discountable) throw bad(`«${item.name}» غير خاضعة للخصم`);
+      // سعر معدَّل من شاشة البيع (أقل أو أكثر): يحتاج صلاحية «تعديل سعر البيع»، وسعر التجزئة يتبعه بالنسبة.
+      let boxPrice = offer ?? lot.sale_fils;
+      if (raw.price_fils !== undefined && raw.price_fils !== null && Number(raw.price_fils) !== boxPrice) {
+        const custom = Number(raw.price_fils);
+        if (!Number.isInteger(custom) || custom <= 0) throw bad(`السطر ${n}: السعر غير صحيح`);
+        const u = currentUser();
+        if (u && u.role !== 'admin' && !u.permissions.includes('price_edit')) throw new HttpError(403, 'لا تملك صلاحية تعديل سعر البيع. راجع المدير.');
+        if (unitPrice && boxPrice > 0) unitPrice = Math.round((unitPrice * custom) / boxPrice);
+        boxPrice = custom;
+        priceEdits.push({ item: item.name, from: offer ?? lot.sale_fils, to: custom });
+      }
       return {
         item, lot, q, unit, perBox: strips * pills,
         qtyBase: q.boxes * strips * pills + q.units * unitBase,
-        box_fils: offer ?? lot.sale_fils,
+        box_fils: boxPrice,
         unit_fils: unitPrice,
         discount_pct: pct,
         tax_pct: item.tax_pct,
@@ -437,7 +449,7 @@ export function registerDocuments(router, db) {
         const earned = Math.floor((calc.total_fils / 1000) * loyalty.rate) + Math.floor(lines.reduce((s, l) => s + (Number(l.item.points) || 0) * (l.qtyBase / perBoxOf(l.item)), 0));
         if (earned > 0) move.run(patientId, docId, earned, 'كسب');
       }
-      audit(db, { user: body.user_name, entity: 'documents', entityId: docId, action: reused ? 'update' : 'create', after: { type: 'sale', number, total_fils: calc.total_fils, lines: lines.length } });
+      audit(db, { user: body.user_name, entity: 'documents', entityId: docId, action: reused ? 'update' : 'create', after: { type: 'sale', number, total_fils: calc.total_fils, lines: lines.length, ...(priceEdits.length ? { price_edits: priceEdits } : {}) } });
       return docId;
     });
     const doc = loadDocument(db, id);
@@ -469,8 +481,10 @@ export function registerDocuments(router, db) {
     if (PAY_METHODS.includes(query.get('pay')) || query.get('pay') === 'split') { where.push('d.pay_mode = :pay'); args.pay = query.get('pay'); }
     const restricted = !seesAllShifts();
     if (restricted) {
-      where.push("(d.type NOT IN ('sale', 'sale_return') OR (d.created_at > :since AND d.legacy = 0) OR d.number = :exact)");
+      // غير المدير: فواتير مبيعاته هو في يوم العمل الحالي فقط (أو فاتورة يبحث عنها برقمها).
+      where.push("(d.type NOT IN ('sale', 'sale_return') OR (d.created_at >= :since AND d.legacy = 0 AND d.user_name = :me) OR d.number = :exact)");
       args.since = shiftSince(db);
+      args.me = currentUserName() || '';
       args.exact = q;
     }
     const limit = Math.min(200, Math.max(1, Number(query.get('limit')) || 50));
@@ -491,21 +505,25 @@ export function registerDocuments(router, db) {
     return { ...totals, limit, offset, rows, restricted, by_type: byType.map((t) => ({ ...t, type_label: TYPE_LABEL[t.type] || t.type })) };
   });
 
-  // ملخص مبيعات اليوم لشاشة البيع.
+  // ملخص مبيعات اليوم لشاشة البيع: كل مستخدم يرى مبيعاته هو في يوم العمل (من 7 صباحاً)، والمدير يرى المجموع وتفصيل كل مستخدم.
   router.get('/api/sales/today', () => {
-    const now = today();
-    // من لا يرى كل الورديات يظهر له مجموع ورديته الحالية فقط.
-    const since = seesAllShifts() ? '2000-01-01 00:00:00' : shiftSince(db);
-    const head = db
-      .prepare("SELECT COUNT(*) AS count, COALESCE(SUM(total_fils), 0) AS total_fils FROM documents WHERE type = 'sale' AND status = 'posted' AND legacy = 0 AND doc_date = ? AND created_at > ?")
-      .get(now, since);
-    const methods = db
-      .prepare(
-        `SELECT p.method, COALESCE(SUM(p.amount_fils), 0) AS amount_fils FROM document_payments p
-         JOIN documents d ON d.id = p.document_id WHERE d.type = 'sale' AND d.status = 'posted' AND d.doc_date = ? AND d.created_at > ? GROUP BY p.method`
-      )
-      .all(now, since);
-    return { date: now, ...head, methods, shift_only: !seesAllShifts() };
+    const day = businessDay(db);
+    const admin = isAdminUser();
+    const me = currentUserName() || '';
+    const who = admin ? '' : ' AND d.user_name = ?';
+    const args = admin ? [day.from, day.to] : [day.from, day.to, me];
+    const base = `FROM documents d WHERE d.type = 'sale' AND d.status = 'posted' AND d.legacy = 0 AND d.created_at >= ? AND d.created_at < ?${who}`;
+    const head = db.prepare(`SELECT COUNT(*) AS count, COALESCE(SUM(d.total_fils), 0) AS total_fils ${base}`).get(...args);
+    const pay = `FROM document_payments p JOIN documents d ON d.id = p.document_id WHERE d.type = 'sale' AND d.status = 'posted' AND d.legacy = 0 AND d.created_at >= ? AND d.created_at < ?${who}`;
+    const methods = db.prepare(`SELECT p.method AS method, COALESCE(SUM(p.amount_fils), 0) AS amount_fils ${pay} GROUP BY p.method`).all(...args);
+    let users;
+    if (admin) {
+      const by = new Map();
+      for (const r of db.prepare(`SELECT d.user_name AS user_name, COUNT(*) AS count, COALESCE(SUM(d.total_fils), 0) AS total_fils ${base} GROUP BY d.user_name`).all(...args)) by.set(r.user_name || '', { user_name: r.user_name || 'بلا مستخدم', count: r.count, total_fils: r.total_fils, methods: {} });
+      for (const r of db.prepare(`SELECT d.user_name AS user_name, p.method AS method, COALESCE(SUM(p.amount_fils), 0) AS amount_fils ${pay} GROUP BY d.user_name, p.method`).all(...args)) { const u = by.get(r.user_name || ''); if (u) u.methods[r.method] = r.amount_fils; }
+      users = [...by.values()].sort((a, b) => b.total_fils - a.total_fils);
+    }
+    return { date: day.date, shift: day.shift, ...head, methods, users, mine: !admin, user_name: admin ? null : me, shift_only: !admin };
   });
 
   router.get('/api/documents/:id', ({ params }) => loadDocument(db, intParam(params.id)));

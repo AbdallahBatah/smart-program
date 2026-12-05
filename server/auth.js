@@ -7,13 +7,13 @@ import { bad, HttpError, intParam, notFound, readJson } from './http.js';
 import { currentUser } from './context.js';
 
 export const PERMISSIONS = {
-  sales: 'البيع', purchases: 'المشتريات وسندات الإدخال', returns: 'المرتجعات وسندات الإخراج والإتلاف', sales_delete: 'حذف فاتورة مبيعات', docs_delete: 'حذف المستندات',
+  sales: 'البيع', purchases: 'المشتريات وسندات الإدخال', returns: 'المرتجعات وسندات الإخراج والإتلاف', sales_delete: 'حذف فاتورة مبيعات', price_edit: 'تعديل سعر المادة في فاتورة البيع', docs_delete: 'حذف المستندات',
   see_cost: 'رؤية الكلفة والربح في المواد والفواتير', items_edit: 'تعديل المواد والأسعار', stocktake: 'الجرد', cash: 'الصندوق وإغلاق الوردية', reports: 'التقارير ولوحة المؤشرات (تُظهر الكلفة والربح)',
   insurance: 'التأمين والمطالبات وتعريف المرضى', accounting: 'المحاسبة (القيود والقوائم المالية)', ai: 'المساعد الذكي', all_shifts: 'رؤية مبيعات كل الورديات (بدونها يرى ورديته فقط)', definitions: 'التعريفات والإعدادات ونقل البيانات', users: 'إدارة المستخدمين',
 };
 export const ROLES = {
   admin: { label: 'مدير', permissions: Object.keys(PERMISSIONS) },
-  pharmacist: { label: 'صيدلاني', permissions: ['sales', 'sales_delete', 'purchases', 'returns', 'see_cost', 'items_edit', 'stocktake', 'cash', 'insurance', 'ai'] },
+  pharmacist: { label: 'صيدلاني', permissions: ['sales', 'sales_delete', 'price_edit', 'purchases', 'returns', 'see_cost', 'items_edit', 'stocktake', 'cash', 'insurance', 'ai'] },
   cashier: { label: 'كاشير', permissions: ['sales', 'cash'] },
 };
 

@@ -4,7 +4,8 @@ import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { audit, getSetting, tx } from '../db.js';
 import { bad, notFound, intParam, readJson, HttpError } from '../http.js';
 import { canSeeCost } from '../context.js';
-import { seesAllShifts, shiftSince } from '../shift.js';
+import { seesAllShifts, shiftSince, businessDay, shiftOfDoc, isAdminUser } from '../shift.js';
+import { currentUserName } from '../context.js';
 
 const iso = (d) => d.toISOString().slice(0, 10);
 const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
@@ -118,9 +119,11 @@ export function registerInsights(router, db) {
     const byShift = mine || query.get('shift') === '1' || !isDate(query.get('from'));
     const since = shiftSince(db);
     const { from, to } = range(query);
-    const args = byShift ? { since } : { from, to };
-    const docWhen = byShift ? 'd.created_at > :since AND d.legacy = 0' : 'd.doc_date BETWEEN :from AND :to';
-    const vWhen = byShift ? 'created_at > :since' : 'doc_date BETWEEN :from AND :to';
+    // غير المدير: حركته هو فقط في يوم العمل الحالي (من 7 صباحاً). المدير: الكل، باليوم أو بالفترة.
+    const own = mine;
+    const args = byShift ? { since, ...(own ? { me: currentUserName() || '' } : {}) } : { from, to };
+    const docWhen = byShift ? `d.created_at >= :since AND d.legacy = 0${own ? ' AND d.user_name = :me' : ''}` : 'd.doc_date BETWEEN :from AND :to';
+    const vWhen = byShift ? `created_at >= :since${own ? ' AND user_name = :me' : ''}` : 'doc_date BETWEEN :from AND :to';
     const cols = {};
     const add = (row, method, fils) => {
       if (!fils) return;
@@ -154,7 +157,7 @@ export function registerInsights(router, db) {
       add('journal_credit', 'cash', j.credit);
     } catch { /* لا قيود يدوية */ }
     const last = byShift ? db.prepare('SELECT kept_fils FROM shift_closes ORDER BY id DESC LIMIT 1').get() : null;
-    const opening = byShift ? (last ? last.kept_fils : Number(getSetting(db, 'cash_float_fils', '200000'))) : 0;
+    const opening = byShift && !own ? (last ? last.kept_fils : Number(getSetting(db, 'cash_float_fils', '200000'))) : 0;
     const order = Object.keys(METHODS).filter((m) => cols[m] || m === 'cash' || m === 'credit' || m === 'card');
     const rows = [
       ['purchases', 'مجموع فواتير المشتريات', -1], ['purchase_returns', 'مجموع فواتير مردودات المشتريات', 1], ['sales', 'مجموع فواتير المبيعات', 1],
@@ -165,10 +168,40 @@ export function registerInsights(router, db) {
     const balance = {};
     for (const m of order) balance[m] = (m === 'cash' ? opening : 0) + rows.reduce((s, [k, , sign]) => s + sign * (cols[m]?.[k] || 0), 0);
     return {
+      own: byShift && own, user_name: byShift && own ? currentUserName() : null, day: byShift ? businessDay(db).date : null,
       mode: byShift ? 'shift' : 'range', since: byShift ? since : null, from: byShift ? null : from, to: byShift ? null : to, restricted: mine,
       opening_fils: opening, methods: order.map((m) => ({ key: m, label: METHODS[m] })),
       rows: rows.map(([key, label, sign]) => ({ key, label, sign, values: Object.fromEntries(order.map((m) => [m, cols[m]?.[key] || 0])) })),
       balance,
+    };
+  });
+
+  // ---------- مبيعات كل وردية لكل يوم (للمدير): الصباحية 7 ص - 4 م، والمسائية 4 م - 1 بعد منتصف الليل ----------
+  router.get('/api/reports-x/shifts', ({ query }) => {
+    if (!isAdminUser()) throw new HttpError(403, 'تقرير الورديات للمدير فقط.');
+    const { from, to } = range(query);
+    // هامش يوم من كل جهة: فاتورة بعد منتصف الليل تُحسب على يوم العمل السابق.
+    const shift = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+    const days = new Map();
+    const users = new Map();
+    for (const d of all(`SELECT d.doc_date, d.doc_time, d.created_at, d.legacy, d.total_fils, d.user_name FROM documents d
+      WHERE d.type = 'sale' AND d.status = 'posted' AND d.doc_date BETWEEN :a AND :b`, { a: shift(from, -1), b: shift(to, 1) })) {
+      const s = shiftOfDoc(db, d);
+      if (s.date < from || s.date > to) continue;
+      const key = s.shift || 'unknown';
+      if (!days.has(s.date)) days.set(s.date, { date: s.date, morning_fils: 0, evening_fils: 0, unknown_fils: 0, morning_count: 0, evening_count: 0, unknown_count: 0 });
+      const row = days.get(s.date);
+      row[`${key}_fils`] += d.total_fils; row[`${key}_count`] += 1;
+      const name = d.user_name || 'بلا مستخدم';
+      if (!users.has(name)) users.set(name, { user_name: name, morning_fils: 0, evening_fils: 0, unknown_fils: 0, count: 0 });
+      const u = users.get(name);
+      u[`${key}_fils`] += d.total_fils; u.count += 1;
+    }
+    const rows = [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
+    const sum = (k) => rows.reduce((n, r) => n + r[k], 0);
+    return {
+      from, to, days: rows, users: [...users.values()].sort((a, b) => (b.morning_fils + b.evening_fils + b.unknown_fils) - (a.morning_fils + a.evening_fils + a.unknown_fils)),
+      totals: { morning_fils: sum('morning_fils'), evening_fils: sum('evening_fils'), unknown_fils: sum('unknown_fils'), morning_count: sum('morning_count'), evening_count: sum('evening_count') },
     };
   });
 
@@ -209,7 +242,7 @@ export function registerInsights(router, db) {
       if (!Number.isFinite(args.fils)) throw bad('اكتب المجموع رقماً');
     } else args.q = `%${q}%`;
     let shift = '';
-    if (!seesAllShifts()) { shift = ' AND d.created_at > :since AND d.legacy = 0'; args.since = shiftSince(db); }
+    if (!seesAllShifts()) { shift = ' AND d.created_at >= :since AND d.legacy = 0 AND d.user_name = :me'; args.since = shiftSince(db); args.me = currentUserName() || ''; }
     const rows = all(
       `SELECT d.id, d.type, d.number, d.doc_date, d.doc_time, d.ref_no, d.party_name, d.approval_no, d.user_name, d.pay_mode, d.total_fils
        FROM documents d WHERE d.status = 'posted' AND d.type IN ('sale', 'sale_return') AND ${cond}${shift} ORDER BY d.id DESC LIMIT 80`, args);

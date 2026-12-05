@@ -12,6 +12,7 @@ import { openPriceCheck, openMovements } from './item-tools.js';
 import { openQuickSearch, openCashSummary } from '../insights-ui.js';
 import { scanSummary } from '../gs1.js';
 import { recordLocalSale } from '../offline.js';
+import { can } from '../auth-ui.js';
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const UNIT_LABEL = { strip: 'شريط', pill: 'حبة' };
@@ -64,11 +65,19 @@ export async function salesPage(view) {
     return { type: t.discountType, value: toFils(t.discountValue) };
   }
 
+  // سعر العلبة في السطر: السعر المعدَّل إن كتبه البائع (أقل أو أكثر)، وإلا سعر العرض أو التشغيلة. سعر التجزئة يتبعه بالنسبة.
+  const listPrice = (l) => activeOffer(l.item) ?? l.lot.sale_fils;
+  const customPrice = (l) => { const f = l.price === undefined || l.price === '' ? null : toFils(l.price); return Number.isInteger(f) && f > 0 && f !== listPrice(l) ? f : null; };
+  const boxPrice = (l) => customPrice(l) ?? listPrice(l);
+  const unitPrice = (l) => {
+    const base = l.unit === 'strip' ? l.item.strip_fils : l.item.pill_fils;
+    return customPrice(l) && base && listPrice(l) > 0 ? Math.round((base * customPrice(l)) / listPrice(l)) : base;
+  };
   function lineForCalc(l) {
     const q = parseSaleQty(l.qty) || { boxes: 0, units: 0 };
     return {
-      boxes: q.boxes, units: q.units, box_fils: activeOffer(l.item) ?? l.lot.sale_fils,
-      unit_fils: l.unit === 'strip' ? l.item.strip_fils : l.item.pill_fils,
+      boxes: q.boxes, units: q.units, box_fils: boxPrice(l),
+      unit_fils: unitPrice(l),
       discount_pct: Number(l.disc) || 0, tax_pct: l.item.tax_pct,
     };
   }
@@ -131,7 +140,19 @@ export async function salesPage(view) {
     setChildren(tbody, ...t.lines.map((l) => {
       const qty = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr w-qty', value: l.qty, 'aria-label': 'الكمية', autocomplete: 'off' });
       const disc = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr w-pct', value: l.disc, placeholder: '0', 'aria-label': 'خصم السطر %', disabled: !l.item.is_discountable });
-      const priceCell = h('td', { class: 'end num', style: 'padding-top:12px;white-space:nowrap' });
+      const priceCell = h('td', { class: 'end num', style: 'white-space:nowrap' });
+      const priceInfo = h('div', {});
+      // السعر قابل للتعديل لمن له الصلاحية: يكتب سعر العلبة الجديد لهذه الفاتورة فقط، وبطاقة المادة لا تتغير.
+      const price = can('price_edit')
+        ? h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr w-money', value: l.price ?? fromFils(listPrice(l)), 'aria-label': 'سعر العلبة', title: 'عدّل سعر العلبة لهذه الفاتورة (أقل أو أكثر)', autocomplete: 'off' })
+        : null;
+      if (price) {
+        price.addEventListener('input', () => { l.price = price.value; drawUnit(); refreshTotals(); });
+        price.addEventListener('blur', () => { if (!customPrice(l)) { l.price = undefined; price.value = fromFils(listPrice(l)); drawUnit(); } });
+        price.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); picker.focus(); } });
+        price.addEventListener('focus', () => price.select());
+      }
+      priceCell.append(price || h('span', { style: 'display:inline-block;padding-top:12px' }, money(listPrice(l))), priceInfo);
       const unitBox = h('div', { class: 'unit-toggle' });
       l.totalCell = h('td', { class: 'end num line-total' });
       const units = retailUnits(l.item);
@@ -145,10 +166,12 @@ export async function salesPage(view) {
           ? h('div', { class: 'seg' }, ...units.map((u) => h('button', { type: 'button', 'aria-pressed': String(l.unit === u), onclick: () => { l.unit = u; drawUnit(); refreshTotals(); } }, UNIT_LABEL[u])))
           : fractional && units.length ? h('span', { class: 'tag info' }, `${q.units} ${UNIT_LABEL[l.unit]}`)
           : fractional ? h('span', { class: 'tag bad' }, 'لا تُباع بالتجزئة') : null);
-        const box = activeOffer(l.item) ?? l.lot.sale_fils;
-        setChildren(priceCell, money(box),
-          fractional && units.length ? h('div', { class: 'item-sub' }, `${UNIT_LABEL[l.unit]} ${money(l.unit === 'strip' ? l.item.strip_fils : l.item.pill_fils)}`) : null,
-          activeOffer(l.item) ? h('div', {}, h('span', { class: 'tag ok' }, 'عرض')) : null);
+        const custom = customPrice(l);
+        if (price) price.classList.toggle('invalid', l.price !== undefined && l.price !== '' && !(toFils(l.price) > 0));
+        setChildren(priceInfo,
+          fractional && units.length ? h('div', { class: 'item-sub' }, `${UNIT_LABEL[l.unit]} ${money(unitPrice(l))}`) : null,
+          custom ? h('div', {}, h('span', { class: `tag ${custom < listPrice(l) ? 'warn' : 'info'}`, title: `السعر الأصلي ${money(listPrice(l))}` }, `معدَّل · الأصلي ${money(listPrice(l))}`))
+            : activeOffer(l.item) ? h('div', {}, h('span', { class: 'tag ok' }, 'عرض')) : null);
       }
       qty.addEventListener('input', () => { l.qty = qty.value; drawUnit(); refreshTotals(); });
       qty.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); picker.focus(); } });
@@ -293,7 +316,7 @@ export async function salesPage(view) {
         account_password: forced?.accountPassword,
         insurance_sale: forced?.insuranceSale,
         replace_id: t.editDoc?.id, party_name: forced?.party || t.party, discount: discount(), payments, insurance: forced?.insurance || (t.patient ? { patient_id: t.patient.id } : undefined), redeem_points: t.redeem || undefined,
-        lines: t.lines.map((l) => ({ item_id: l.item.id, lot_id: l.lot.id, qty: l.qty, unit: l.unit, discount_pct: Number(l.disc) || 0 })),
+        lines: t.lines.map((l) => ({ item_id: l.item.id, lot_id: l.lot.id, qty: l.qty, unit: l.unit, discount_pct: Number(l.disc) || 0, ...(customPrice(l) ? { price_fils: customPrice(l) } : {}) })),
       });
       const got = toFils(t.received);
       lastSaved = { doc, change: got > doc.total_fils && payments.some((p) => p.method === 'cash') ? got - doc.total_fils : 0 };
@@ -500,7 +523,7 @@ export async function salesPage(view) {
         item: items[i],
         // التشغيلة الأصلية حتى لو أصبح رصيدها صفراً: التعديل يعيد كمية الفاتورة إليها أولاً.
         lot: items[i].lots.find((x) => x.id === l.lot_id) || { id: l.lot_id, expiry: l.expiry, sale_fils: l.price_fils, qty_text: '0' },
-        qty: l.qty_text, unit: l.unit, disc: l.discount_pct ? String(l.discount_pct) : '',
+        qty: l.qty_text, unit: l.unit, disc: l.discount_pct ? String(l.discount_pct) : '', price: fromFils(l.price_fils),
       }));
       tabs.push(t);
       activeTab = tabs.length - 1;
@@ -581,10 +604,26 @@ export async function salesPage(view) {
     try {
       const t = await api.get('/api/sales/today');
       const by = Object.fromEntries(t.methods.map((m) => [m.method, m.amount_fils]));
-      setChildren(todayBox, 
-        h('span', {}, 'مبيعات اليوم ', h('b', { class: 'num' }, money(t.total_fils))),
+      // كل مستخدم يرى مبيعاته هو في يوم العمل (يبدأ 7 صباحاً ويُصفَّر في اليوم التالي). المدير يرى المجموع، وبالتأشير تفصيل كل مستخدم.
+      const amounts = (methods) => ['card', 'cash', 'credit', ...Object.keys(methods).filter((m) => !['card', 'cash', 'credit'].includes(m))];
+      const tip = t.users?.length ? t.users.map((u) => `${u.user_name}: ${money(u.total_fils)} · ${u.count} فاتورة · ${amounts(u.methods).filter((m) => u.methods[m]).map((m) => `${PAY_LABEL[m]} ${money(u.methods[m])}`).join('، ')}`).join('\n') : '';
+      setChildren(todayBox,
+        h('span', { class: 'tag info', title: 'الصباحية 7 ص - 4 م · المسائية 4 م - 1 بعد منتصف الليل' }, t.shift === 'morning' ? 'الوردية الصباحية' : 'الوردية المسائية'),
+        h('span', { title: tip }, t.mine ? 'مبيعاتي اليوم ' : 'مبيعات اليوم (الكل) ', h('b', { class: 'num' }, money(t.total_fils))),
         h('span', {}, 'الفواتير ', h('b', { class: 'num' }, t.count)),
-        ...Object.keys(by).map((m) => h('span', {}, `${PAY_LABEL[m]} `, h('b', { class: 'num' }, money(by[m])))));
+        ...amounts(by).map((m) => h('span', {}, `${PAY_LABEL[m]} `, h('b', { class: 'num' }, money(by[m] || 0)))),
+        t.users?.length > 1 ? h('button', { class: 'btn small', type: 'button', onclick: () => {
+          const dialog = h('dialog', { class: 'dialog' });
+          dialog.append(h('h3', {}, `مبيعات اليوم لكل مستخدم · ${formatDate(t.date)}`),
+            h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'المستخدم'), h('th', {}, 'الفواتير'), h('th', {}, 'بطاقة'), h('th', {}, 'نقدي'), h('th', {}, 'ذمم'), h('th', {}, 'أخرى'), h('th', {}, 'المجموع'))),
+              h('tbody', {}, ...t.users.map((u) => h('tr', {}, h('td', {}, h('b', {}, u.user_name)), h('td', { class: 'num' }, u.count),
+                h('td', { class: 'num' }, money(u.methods.card || 0)), h('td', { class: 'num' }, money(u.methods.cash || 0)), h('td', { class: 'num' }, money(u.methods.credit || 0)),
+                h('td', { class: 'num' }, money(Object.entries(u.methods).filter(([m]) => !['card', 'cash', 'credit'].includes(m)).reduce((n, [, v]) => n + v, 0))),
+                h('td', { class: 'num' }, h('b', {}, money(u.total_fils))))))),
+            h('div', { class: 'actions', style: 'margin-top:12px' }, h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'إغلاق')));
+          dialog.addEventListener('close', () => dialog.remove());
+          document.body.append(dialog); dialog.showModal();
+        } }, 'لكل مستخدم') : null);
     } catch (err) {
       toast(err.message, 'error');
     }

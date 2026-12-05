@@ -41,7 +41,7 @@ export function openQuickSearch({ onItem = null, kind: startKind = 'item', title
     setChildren(out, h('p', { class: 'muted' }, 'جارٍ البحث…'));
     try {
       const r = await api.get(`/api/quick-search?${new URLSearchParams({ kind: state.kind, field: state.field, q: q.value.trim() })}`);
-      if (!r.rows.length) return setChildren(out, h('p', { class: 'muted' }, r.restricted ? 'لا نتائج في ورديتك الحالية. فواتير الورديات السابقة يراها المدير.' : 'لا نتائج.'));
+      if (!r.rows.length) return setChildren(out, h('p', { class: 'muted' }, r.restricted ? 'لا نتائج في يومك الحالي. فواتير الأيام السابقة يراها المدير.' : 'لا نتائج.'));
       setChildren(out, state.kind === 'item'
         ? h('table', { class: 'mini' },
             h('thead', {}, h('tr', {}, h('th', {}, 'المادة'), h('th', {}, 'الرمز'), h('th', {}, 'الاسم العلمي'), h('th', {}, 'المورد'), h('th', {}, 'المجموعة'), h('th', {}, 'الموقع'), h('th', { class: 'end' }, 'السعر'), h('th', { class: 'end' }, 'الرصيد'), h('th', {}, ''))),
@@ -76,13 +76,13 @@ export function openCashSummary() {
       const s = await api.get(state.shift ? '/api/cash-summary?shift=1' : `/api/cash-summary?from=${state.from}&to=${state.to}`);
       const cell = (v, cls = '') => h('td', { class: `end num ${cls}` }, v ? jod(v) : '0.000');
       setChildren(controls,
-        h('button', { type: 'button', class: `btn ${s.mode === 'shift' ? 'primary' : ''}`, onclick: () => { state.shift = true; load(); } }, 'الوردية الحالية'),
+        h('button', { type: 'button', class: `btn ${s.mode === 'shift' ? 'primary' : ''}`, onclick: () => { state.shift = true; load(); } }, 'اليوم الحالي'),
         s.restricted ? null : field('من تاريخ', h('input', { type: 'date', value: state.from, onchange: (e) => { state.from = e.target.value; } })),
         s.restricted ? null : field('إلى تاريخ', h('input', { type: 'date', value: state.to, onchange: (e) => { state.to = e.target.value; } })),
         s.restricted ? null : h('button', { type: 'button', class: `btn ${s.mode === 'range' ? 'primary' : ''}`, onclick: () => { state.shift = false; load(); } }, 'عرض الفترة'));
       setChildren(out,
-        h('p', { class: 'muted' }, s.mode === 'shift' ? `منذ ${s.since ? `آخر إغلاق وردية (${s.since} بالتوقيت العالمي)` : 'بداية العمل'}.` : `من ${formatDate(s.from)} إلى ${formatDate(s.to)}.`,
-          s.restricted ? ' تظهر لك ورديتك الحالية فقط.' : ''),
+        h('p', { class: 'muted' }, s.mode === 'shift' ? `يوم العمل ${s.day ? formatDate(s.day) : ''} من 7 صباحاً، ويُصفَّر في اليوم التالي.` : `من ${formatDate(s.from)} إلى ${formatDate(s.to)}.`,
+          s.own ? ` تظهر لك حركتك أنت فقط${s.user_name ? ` (${s.user_name})` : ''}.` : ''),
         h('div', { class: 'table-wrap' }, h('table', { class: 'grid cash-sum', 'data-plain': '' },
           h('thead', {}, h('tr', {}, h('th', {}, 'البند'), ...s.methods.map((m) => h('th', { class: 'end' }, m.label)))),
           h('tbody', {},

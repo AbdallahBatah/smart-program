@@ -123,7 +123,9 @@ async function saleOffline(body) {
       if (!unitPrice) fail(`«${item.name}» بلا سعر ${unit === 'strip' ? 'شريط' : 'حبة'}.`);
     }
     const offer = item.offer_fils && item.offer_from <= today && item.offer_to >= today ? item.offer_fils : null;
-    return { item, lot, q, unit, qtyBase: q.boxes * strips * pills + q.units * unitBase, box_fils: offer ?? lot.sale_fils, unit_fils: unitPrice, discount_pct: Number(raw.discount_pct) || 0, tax_pct: item.tax_pct || 0 };
+    const list = offer ?? lot.sale_fils;
+    const custom = Number.isInteger(Number(raw.price_fils)) && Number(raw.price_fils) > 0 ? Number(raw.price_fils) : null;
+    return { item, lot, q, unit, qtyBase: q.boxes * strips * pills + q.units * unitBase, box_fils: custom ?? list, unit_fils: custom && unitPrice && list > 0 ? Math.round((unitPrice * custom) / list) : unitPrice, discount_pct: Number(raw.discount_pct) || 0, tax_pct: item.tax_pct || 0 };
   });
   const calc = calcSale({
     lines: lines.map((l) => ({ boxes: l.q.boxes, units: l.q.units, box_fils: l.box_fils, unit_fils: l.unit_fils, discount_pct: l.discount_pct, tax_pct: l.tax_pct })),

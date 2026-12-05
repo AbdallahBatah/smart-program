@@ -85,7 +85,8 @@ export function chart({ labels, series, height = 240, format = (v) => v.toLocale
       h('i', { style: `background:${s.color}` }), s.name)));
   }
   draw();
-  box.append(title ? h('h4', { class: 'chart-title' }, title) : null, legend, holder);
+  if (title) box.append(h('h4', { class: 'chart-title' }, title));
+  box.append(legend, holder);
   return box;
 }
 
