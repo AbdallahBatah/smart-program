@@ -1,4 +1,5 @@
 // التأمين والمرضى: الشركات وفئاتها (نسبة تحمّل المريض وخصم الشركة)، المرضى، والمطالبات الشهرية.
+import { RECEIVABLES_SQL } from './accounts.js';
 import { audit, tx, getSetting, setSetting } from '../db.js';
 import { bad, notFound, intParam, readJson } from '../http.js';
 import { currentUserName } from '../context.js';
@@ -13,7 +14,18 @@ const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
 export function registerInsurance(router, db) {
   const all = (sql, ...a) => db.prepare(sql).all(...a);
   const one = (sql, ...a) => db.prepare(sql).get(...a);
-  const companies = () => all('SELECT * FROM insurance_companies ORDER BY is_active DESC, name').map((c) => ({ ...c, classes: all('SELECT * FROM insurance_classes WHERE company_id = ? ORDER BY name', c.id) }));
+  // ذمة كل شركة: رصيدها الافتتاحي (المنقول من Smart) + مبيعات الذمم عليها − مردوداتها − المقبوض منها.
+  const companies = () => {
+    const balances = new Map(all(`SELECT party_name, opening_fils + sales_fils - returns_fils - received_fils AS balance_fils FROM (${RECEIVABLES_SQL})`).map((r) => [String(r.party_name).toLowerCase(), r.balance_fils]));
+    return all('SELECT * FROM insurance_companies ORDER BY is_active DESC, name').map((c) => ({ ...c, balance_fils: balances.get(c.name.toLowerCase()) || 0,
+      classes: all('SELECT * FROM insurance_classes WHERE company_id = ? ORDER BY name', c.id) }));
+  };
+  const SHARES = [0, 15, 20, 25, 30, 35, 40];
+  router.get('/api/insurance/sale-settings', () => ({ discount_pct: Number(getSetting(db, 'insurance_discount_pct', '6')) || 0, shares: SHARES }));
+  router.put('/api/insurance/sale-settings', async ({ req }) => {
+    setSetting(db, 'insurance_discount_pct', String(pct((await readJson(req)).discount_pct, 'خصم شركات التأمين')));
+    return { discount_pct: Number(getSetting(db, 'insurance_discount_pct', '6')) || 0, shares: SHARES };
+  });
 
   router.get('/api/insurance/companies', companies);
 

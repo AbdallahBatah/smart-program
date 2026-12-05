@@ -696,3 +696,11 @@ table[data-sortable] thead th[aria-sort='descending']::after { content: '▼'; f
 .exp-bad { color: #b42318; font-weight: 700; }
 tfoot tr.sum td { background: #f1f6f4; font-weight: 700; border-top: 2px solid #10231f; }
 @media (max-width: 700px) { .picker-list li { grid-template-columns: minmax(0, 1fr) 70px 80px 90px; gap: 6px; font-size: 13px; } }
+
+/* ---------- نافذة بيع التأمين ---------- */
+.seg.ins-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: 100%; }
+.seg.ins-seg button { text-align: center; padding: 9px 4px; font-size: 14.5px; }
+.ins-sum { display: grid; gap: 4px; background: #f4f7f6; border-radius: 10px; padding: 10px 14px; margin: 10px 0 4px; }
+.ins-sum > div { display: flex; justify-content: space-between; }
+.ins-sum .pay { color: #0f766e; font-size: 16px; }
+.ins-sum .due { border-top: 1px solid #d5dedb; padding-top: 6px; font-size: 16px; }

@@ -1,6 +1,6 @@
 import { currentUser } from '../context.js';
 import { audit, getSetting, setSetting, tx } from '../db.js';
-import { bad, notFound, intParam, readJson } from '../http.js';
+import { bad, notFound, intParam, readJson, HttpError } from '../http.js';
 import { calcPurchase, calcSale, parseSaleQty, formatSaleQty } from '../../public/js/docs-calc.js';
 import { stockText } from './items.js';
 import { checkCreditParty } from './insights.js';
@@ -311,7 +311,19 @@ export function registerDocuments(router, db) {
       };
     });
 
-    const discount = body.discount && body.discount.value !== '' && body.discount.value !== null && body.discount.value !== undefined
+    // بيع على حساب شركة تأمين (كما في Smart): خصم الشركة على الفاتورة، المريض يدفع نسبة تحمّله بطريقته،
+    // والباقي ذمم على الشركة. الخادم هو من يحسب الخصم والدفعات حتى لا تختلف عن الإعداد.
+    const insSale = body.insurance_sale && typeof body.insurance_sale === 'object' ? body.insurance_sale : null;
+    let insSaleCompany = null;
+    if (insSale) {
+      insSaleCompany = db.prepare('SELECT * FROM insurance_companies WHERE id = ? AND is_active = 1').get(Number(insSale.company_id) || 0);
+      if (!insSaleCompany) throw bad('اختر شركة التأمين', 'insurance');
+      if (!['cash', 'card', 'cliq', 'wallet'].includes(insSale.share_method || 'cash')) throw bad('طريقة دفع تحمّل المريض غير معروفة', 'insurance');
+      const share = Number(insSale.share_pct);
+      if (!Number.isFinite(share) || share < 0 || share > 100) throw bad('نسبة تحمّل المريض بين 0 و100', 'insurance');
+    }
+    const insDiscountPct = insSale ? Math.min(100, Math.max(0, Number(getSetting(db, 'insurance_discount_pct', '6')) || 0)) : 0;
+    const discount = insSale ? (insDiscountPct > 0 ? { type: 'pct', value: insDiscountPct } : null) : body.discount && body.discount.value !== '' && body.discount.value !== null && body.discount.value !== undefined
       ? { type: ['pct', 'amount', 'final'].includes(body.discount.type) ? body.discount.type : 'pct', value: Number(body.discount.value) }
       : null;
     if (discount && (!Number.isFinite(discount.value) || discount.value < 0)) throw bad('قيمة الخصم غير صحيحة', 'discount');
@@ -320,7 +332,7 @@ export function registerDocuments(router, db) {
       discount,
     });
     // حد الخصم للمستخدم: مجموع خصم السطور والفاتورة نسبةً إلى المجموع قبل الخصم.
-    if (user && user.role !== 'admin' && calc.gross_fils > 0) {
+    if (user && user.role !== 'admin' && calc.gross_fils > 0 && !insSale) {
       const given = ((calc.gross_fils - calc.total_fils) / calc.gross_fils) * 100;
       if (given > user.max_discount_pct + 0.005) throw bad(`الخصم ${given.toFixed(1)}% يتجاوز الحد المسموح لك (${user.max_discount_pct}%). راجع المدير.`, 'discount');
     }
@@ -328,10 +340,15 @@ export function registerDocuments(router, db) {
       throw bad('السعر النهائي أعلى من مجموع الفاتورة', 'discount');
     }
 
-    const partyName = String(body.party_name ?? '').trim() || null;
-    let payments = Array.isArray(body.payments) && body.payments.length
-      ? body.payments.map((p) => ({ method: p.method, amount_fils: Math.round(Number(p.amount_fils)) }))
-      : [{ method: 'cash', amount_fils: calc.total_fils }];
+    const partyName = insSale ? insSaleCompany.name : String(body.party_name ?? '').trim() || null;
+    // تحمّل المريض نسبة من قيمة الفاتورة قبل خصم الشركة، والشركة عليها الباقي بعد خصمها.
+    const insBefore = calc.total_fils + calc.invoice_discount_fils;
+    const insPatient = insSale ? Math.min(calc.total_fils, Math.round((insBefore * Number(insSale.share_pct)) / 100)) : 0;
+    let payments = insSale
+      ? [{ method: insSale.share_method || 'cash', amount_fils: insPatient }, { method: 'credit', amount_fils: calc.total_fils - insPatient }]
+      : Array.isArray(body.payments) && body.payments.length
+        ? body.payments.map((p) => ({ method: p.method, amount_fils: Math.round(Number(p.amount_fils)) }))
+        : [{ method: 'cash', amount_fils: calc.total_fils }];
     payments = payments.filter((p) => p.amount_fils > 0 || calc.total_fils === 0);
     for (const p of payments) {
       if (!PAY_METHODS.includes(p.method)) throw bad('طريقة الدفع غير معروفة', 'payments');
@@ -402,6 +419,12 @@ export function registerDocuments(router, db) {
       });
       const insertPayment = db.prepare('INSERT INTO document_payments (document_id, method, amount_fils) VALUES (?, ?, ?)');
       for (const p of payments) insertPayment.run(docId, p.method, p.amount_fils);
+      if (insSale) {
+        const patient = String(insSale.patient_name ?? '').trim().slice(0, 120);
+        const note = [`تأمين: ${insSaleCompany.name}`, patient ? `المريض: ${patient}` : '', `تحمّل المريض ${Number(insSale.share_pct)}% = ${(insPatient / 1000).toFixed(3)}`, `خصم الشركة ${insDiscountPct}%`,
+          String(insSale.approval_no ?? '').trim() ? `موافقة ${String(insSale.approval_no).trim()}` : ''].filter(Boolean).join(' · ');
+        db.prepare('UPDATE documents SET insurance_company_id = ?, approval_no = ?, notes = ? WHERE id = ?').run(insSaleCompany.id, String(insSale.approval_no ?? '').trim() || null, note, docId);
+      }
       if (patientId || insuranceFils > 0) {
         db.prepare('UPDATE documents SET patient_id = ?, insurance_company_id = ?, insurance_class_id = ?, approval_no = ?, insurance_fils = ? WHERE id = ?')
           .run(patientId, insuranceFils > 0 ? insCompany : null, insuranceFils > 0 ? insClass : null, String(ins.approval_no ?? '').trim() || null, insuranceFils, docId);
@@ -490,9 +513,14 @@ export function registerDocuments(router, db) {
   // حذف مستند: يُعكس أثره على المخزون ويبقى في السجل ملغى، ورقمه لا يُعاد استخدامه.
   router.delete('/api/documents/:id', ({ params }) => {
     const id = intParam(params.id);
+    const me = currentUser();
+    if (me && me.role !== 'admin' && !me.permissions.includes('docs_delete') && !me.permissions.includes('sales_delete')) throw new HttpError(403, 'لا تملك صلاحية حذف المستندات. راجع المدير.');
     const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(id);
     if (!doc) throw notFound('المستند غير موجود');
     if (doc.type === 'stocktake') throw bad('سند الجرد لا يُحذف. لتصحيحه أعد جرد المادة.');
+    if (me && me.role !== 'admin' && !me.permissions.includes('docs_delete') && !(doc.type === 'sale' && me.permissions.includes('sales_delete'))) {
+      throw new HttpError(403, doc.type === 'sale' ? 'لا تملك صلاحية «حذف فاتورة مبيعات». راجع المدير.' : 'لا تملك صلاحية «حذف المستندات». راجع المدير.');
+    }
     tx(db, () => {
       reverseDocument(db, doc);
       db.prepare("UPDATE documents SET status = 'void' WHERE id = ?").run(id);

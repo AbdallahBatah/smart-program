@@ -1,4 +1,4 @@
-import { importSmartParties } from './insights.js';
+import { importSmartParties, importSmartInsurers } from './insights.js';
 import { DatabaseSync } from 'node:sqlite';
 // استيراد بيانات Smart Pharmacy من داخل البرنامج: يُرفع ملف النسخة الاحتياطية (.dmp) من المتصفح مباشرة إلى الخادم.
 // الملف لا يُحفظ على القرص ولا يُرفع إلى GitHub. كلمات المرور ومفتاح الفوترة داخله لا تُنقل.
@@ -72,6 +72,8 @@ export function registerImport(router, db) {
       let parties = 0;
       try { parties = tx(db, () => importSmartParties(db, prepared.party_accounts || [], prepared.party_details || [])); } catch { /* جدول الحسابات غير مُنشأ بعد */ }
       prepared.summary.parties = parties;
+      // شركات التأمين وربط فواتيرها.
+      prepared.summary.insurers = tx(db, () => importSmartInsurers(db, prepared.party_accounts || []));
       audit(db, { entity: 'import', action: 'smart-dump', after: { items: prepared.summary.items, replaced: current } });
     } catch (err) {
       if (err instanceof HttpError) throw err;

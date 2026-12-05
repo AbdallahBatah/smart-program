@@ -37,7 +37,7 @@ export async function insurancePage(view) {
         const cCopay = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr', placeholder: 'تحمّل %', style: 'width:100px' });
         const cDisc = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr', placeholder: 'خصم الشركة %', style: 'width:120px' });
         return h('section', { class: 'card' },
-          h('div', { style: 'display:flex;gap:10px;align-items:center' }, h('h3', {}, c.name), c.is_active ? null : h('span', { class: 'tag off' }, 'موقوفة'), h('div', { class: 'spacer', style: 'flex:1' }),
+          h('div', { style: 'display:flex;gap:10px;align-items:center' }, h('h3', {}, c.name), c.is_active ? null : h('span', { class: 'tag off' }, 'موقوفة'), h('span', { class: `tag ${c.balance_fils > 0 ? 'warn' : 'info'}`, title: 'الذمة على الشركة: الرصيد المنقول + مبيعات الذمم − المردودات − المقبوض' }, `الذمة ${money(c.balance_fils || 0)}`), h('div', { class: 'spacer', style: 'flex:1' }),
             h('button', { class: 'btn small', type: 'button', onclick: () => run(async () => { await api.put(`/api/insurance/companies/${c.id}`, { ...c, is_active: !c.is_active }); draw(); }) }, c.is_active ? 'إيقاف' : 'تفعيل')),
           h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, h('th', {}, 'الفئة'), h('th', {}, 'تحمّل المريض %'), h('th', {}, 'خصم الشركة %'), h('th', {}, ''))),
             h('tbody', {}, ...c.classes.map((k) => {

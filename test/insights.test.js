@@ -184,3 +184,51 @@ test('المساعد الذكي يظهر للصيدلاني بلا أرباح و
     assert.deepEqual(one.by_type.map((t) => [t.count, t.total_fils]), [[1, 3480]]);
   } finally { await close(); }
 });
+
+test('بيع على حساب شركة تأمين: خصم 6%، تحمّل المريض بطريقته، والباقي ذمم على الشركة', async () => {
+  const { call, db, item, lot, close } = await start();
+  try {
+    const company = (await call('POST', '/api/insurance/companies', { name: 'نات هلث للتأمين' })).body;
+    assert.deepEqual((await call('GET', '/api/insurance/sale-settings')).body, { discount_pct: 6, shares: [0, 15, 20, 25, 30, 35, 40] });
+    // فاتورة 10 علب × 3.480 = 34.800، تحمّل 20% فيزا
+    const sale = await call('POST', '/api/sales', { lines: [{ item_id: item.id, lot_id: lot.id, qty: '10' }],
+      insurance_sale: { company_id: company.id, patient_name: 'خالد العوده', share_pct: 20, share_method: 'card' } });
+    assert.equal(sale.status, 200, JSON.stringify(sale.body));
+    const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(sale.body.id);
+    const discount = Math.round(34800 * 0.06);
+    assert.equal(doc.invoice_discount_fils, discount);
+    assert.equal(doc.total_fils, 34800 - discount);
+    assert.equal(doc.party_name, 'نات هلث للتأمين');
+    assert.equal(doc.insurance_company_id, company.id);
+    assert.match(doc.notes, /خالد العوده/);
+    const pays = Object.fromEntries(db.prepare('SELECT method, amount_fils FROM document_payments WHERE document_id = ?').all(doc.id).map((p) => [p.method, p.amount_fils]));
+    assert.deepEqual(pays, { card: 6960, credit: 34800 - discount - 6960 });
+    // ذمة الشركة في شاشة التأمين والذمم، وتحمّل المريض في ملخص الصندوق تحت البطاقة
+    assert.equal((await call('GET', '/api/insurance/companies')).body[0].balance_fils, pays.credit);
+    const sum = (await call('GET', '/api/cash-summary?shift=1')).body;
+    const sales = sum.rows.find((r) => r.key === 'sales').values;
+    assert.equal(sales.card, 6960);
+    assert.equal(sales.credit, pays.credit);
+    // تحمّل 0%: كل المبلغ بعد الخصم على الشركة
+    const zero = (await call('POST', '/api/sales', { lines: [{ item_id: item.id, lot_id: lot.id, qty: '1' }], insurance_sale: { company_id: company.id, patient_name: 'س', share_pct: 0 } })).body;
+    assert.deepEqual(db.prepare('SELECT method, amount_fils FROM document_payments WHERE document_id = ?').all(zero.id).map((p) => [p.method, p.amount_fils]), [['credit', 3480 - Math.round(3480 * 0.06)]]);
+    assert.equal((await call('POST', '/api/sales', { lines: [{ item_id: item.id, lot_id: lot.id, qty: '1' }], insurance_sale: { company_id: 999, share_pct: 0 } })).status, 400);
+  } finally { await close(); }
+});
+
+test('الصيدلاني يحذف فاتورة مبيعات ولا يحذف فاتورة مشتريات', async () => {
+  const { call, db, sell, close } = await start();
+  try {
+    const cookieOf = (r) => r.headers.get('set-cookie').split(';')[0];
+    const admin = cookieOf(await call('POST', '/api/setup', { username: 'admin', name: 'مدير', password: 'secret12' }));
+    await call('POST', '/api/users', { username: 'ph1', name: 'صيدلاني', password: 'secret12', role: 'pharmacist' }, admin);
+    await call('POST', '/api/users', { username: 'cash1', name: 'كاشير', password: 'secret12', role: 'cashier' }, admin);
+    const ph = cookieOf(await call('POST', '/api/login', { username: 'ph1', password: 'secret12' }));
+    const cashier = cookieOf(await call('POST', '/api/login', { username: 'cash1', password: 'secret12' }));
+    const s1 = (await sell({}, ph)).body;
+    const purchase = db.prepare("SELECT id FROM documents WHERE type = 'purchase'").get().id;
+    assert.equal((await call('DELETE', `/api/documents/${s1.id}`, null, cashier)).status, 403);
+    assert.equal((await call('DELETE', `/api/documents/${purchase}`, null, ph)).status, 403);
+    assert.equal((await call('DELETE', `/api/documents/${s1.id}`, null, ph)).status, 200);
+  } finally { await close(); }
+});

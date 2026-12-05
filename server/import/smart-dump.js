@@ -97,6 +97,8 @@ export function prepareSmartDump(buffer) {
   const rows = (name) => t.get(name) || [];
   const generics = new Map(rows('GENERICS').map((g) => [g.ORDERNO, clean(g.GENERICNAME)]));
   const accounts = new Map(rows('ACCOUNTS').map((a) => [a.ORDERNO, clean(a.ACCOUNTNAME)]));
+  // حسابات شركات التأمين (النوع 7): فاتورتها ذمم على الشركة، واسم المريض يُحفظ في الملاحظات.
+  const insurers = new Set(rows('ACCOUNTS').filter((a) => Number(a.ACCOUNTTYPE) === 7).map((a) => a.ORDERNO));
   const users = new Map(rows('USERS').map((u) => [u.ORDERNO, clean(u.USERNAME)]));
 
   // ---- المواد
@@ -183,14 +185,14 @@ export function prepareSmartDump(buffer) {
         type, seq: head.AUTONO || 0, old_no: head.ORDERNO, legacy_ref: head.ORDERS,
         doc_date: day(head.INVOICEDATE), doc_time: clean(head.INVTIME) || null,
         supplier: isSaleSide ? null : name || null,
-        party_name: isSaleSide ? clean(head.PATIENTNAME) || name || null : null,
+        party_name: isSaleSide ? (insurers.has(head.ACCOUNTORDERS) ? accounts.get(head.ACCOUNTORDERS) || name : clean(head.PATIENTNAME) || name) || null : null,
         ref_no: isSaleSide ? null : head.INVOICENO ? String(head.INVOICENO) : null,
         pay_mode: PAY[head.PAYMODE] || 'cash',
         // خصم الفاتورة كما سجله Smart (INVDISCAMOUNT)؛ السالب إضافة على الفاتورة. الفرق الباقي عن المدفوع تحمّل تأمين وليس خصماً.
         gross_fils: lineSum, invoice_discount_fils: isSaleSide ? (head.INVDISCAMOUNT === undefined || head.INVDISCAMOUNT === null ? Math.max(0, lineSum - total) : Math.min(lineSum, fils(head.INVDISCAMOUNT))) : fils(head.DISCOUNTAMOUNT),
         net_fils: total - tax, tax_fils: tax, total_fils: total,
         cost_fils: lines.reduce((s, l) => s + l.cost_fils, 0),
-        notes: clean(head.NOTES) || null, user_name: users.get(head.USERORDERS) || null, lines,
+        notes: [clean(head.NOTES), isSaleSide && clean(head.PATIENTNAME) ? `المريض: ${clean(head.PATIENTNAME)}` : ''].filter(Boolean).join(' · ') || null, user_name: users.get(head.USERORDERS) || null, lines,
       });
     }
   }

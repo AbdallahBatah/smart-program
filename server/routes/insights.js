@@ -339,3 +339,22 @@ export function importSmartParties(db, accounts, details = []) {
   }
   return n;
 }
+
+// شركات التأمين من Smart (حسابات النوع 7): تُعرَّف في شاشة التأمين، وتُربط بها فواتير الذمم المنقولة.
+// أرصدتها منقولة أصلاً ضمن الذمم المدينة بأسمائها، فتظهر ذمة كل شركة في شاشة التأمين.
+export function importSmartInsurers(db, accounts) {
+  const names = [...new Set(accounts.filter((a) => Number(a.ACCOUNTTYPE) === 7).map((a) => String(a.ACCOUNTNAME ?? '').trim()).filter(Boolean))];
+  const pct = Number(getSetting(db, 'insurance_discount_pct', '6')) || 0;
+  let added = 0;
+  for (const name of names) {
+    let row = db.prepare('SELECT id FROM insurance_companies WHERE name = ? COLLATE NOCASE').get(name);
+    if (!row) {
+      const id = Number(db.prepare('INSERT INTO insurance_companies (name) VALUES (?)').run(name).lastInsertRowid);
+      db.prepare("INSERT INTO insurance_classes (company_id, name, copay_pct, discount_pct) VALUES (?, 'عام', 0, ?)").run(id, pct);
+      row = { id };
+      added++;
+    }
+    db.prepare("UPDATE documents SET insurance_company_id = ? WHERE legacy = 1 AND type IN ('sale', 'sale_return') AND party_name = ? AND insurance_company_id IS NULL").run(row.id, name);
+  }
+  return added;
+}
