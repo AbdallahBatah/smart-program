@@ -1,3 +1,4 @@
+import { parseGs1, looseCodes } from '../../public/js/gs1.js';
 import { canSeeCost } from '../context.js';
 import { audit, getSetting, setSetting, tx } from '../db.js';
 import { bad, notFound, intParam, readJson } from '../http.js';
@@ -268,11 +269,19 @@ export function registerItems(router, db) {
   // مطابقة تامة لكود المادة أو أحد باركوداتها (قراءة الباركود في البيع والشراء).
   router.get('/api/items/by-code/:code', ({ params }) => {
     const code = String(params.code).trim();
-    const row =
-      db.prepare('SELECT item_id AS id FROM item_barcodes WHERE barcode = ?').get(code) ||
-      db.prepare('SELECT id FROM items WHERE code = ?').get(code);
-    if (!row) throw notFound('لا توجد مادة بهذا الكود');
-    return loadItem(db, row.id);
+    const find = (c) =>
+      db.prepare('SELECT item_id AS id FROM item_barcodes WHERE barcode = ?').get(c) ||
+      db.prepare('SELECT id FROM items WHERE code = ?').get(c);
+    let row = find(code);
+    // رمز GS1 (DataMatrix أو QR على العبوة): المادة برقم GTIN، ومعه تاريخ الانتهاء والتشغيلة والتسلسلي.
+    let scan = null;
+    if (!row) {
+      scan = parseGs1(code);
+      for (const c of scan ? scan.codes : looseCodes(code)) { row = find(c); if (row) break; }
+    }
+    if (!row) throw notFound(scan ? `لا مادة معرَّفة بالباركود ${scan.codes[scan.codes.length - 1]} (من رمز العبوة). أضف هذا الباركود إلى بطاقة المادة.` : 'لا توجد مادة بهذا الكود');
+    const item = loadItem(db, row.id);
+    return scan ? { ...item, scan: { expiry: scan.expiry || null, batch: scan.batch || null, serial: scan.serial || null, produced: scan.produced || null, gtin: scan.gtin, batch_guess: !!scan.batch_guess } } : item;
   });
 
   router.get('/api/items/:id', ({ params }) => loadItem(db, intParam(params.id)));

@@ -1,5 +1,6 @@
 // العمل بلا اتصال: البيع يستمر من نسخة محلية للمواد ذات الرصيد، وتُحفظ الفواتير في قائمة انتظار تُرحَّل عند عودة الاتصال.
 // بقية الشاشات تحتاج اتصالاً. لا يستورد هذا الملف api.js (حتى لا تتكون حلقة)، فيستعمل fetch مباشرة.
+import { parseGs1, looseCodes } from './gs1.js';
 import { calcSale, parseSaleQty, formatSaleQty } from './docs-calc.js';
 
 const DB_NAME = 'pharmacy-offline';
@@ -183,7 +184,12 @@ export async function offlineHandle(method, path, body) {
     const byCode = p.match(/^\/api\/items\/by-code\/(.+)$/);
     if (byCode && catalog) {
       const code = decodeURIComponent(byCode[1]);
-      const item = catalog.items.find((i) => i.barcodes.includes(code) || String(i.code) === code);
+      const find = (c) => catalog.items.find((i) => i.barcodes.includes(c) || String(i.code) === c);
+      let item = find(code);
+      // رمز GS1 على العبوة يعمل بلا اتصال أيضاً.
+      const scan = item ? null : parseGs1(code);
+      if (!item) for (const c of scan ? scan.codes : looseCodes(code)) { item = find(c); if (item) break; }
+      if (item && scan) item = { ...item, scan: { expiry: scan.expiry || null, batch: scan.batch || null, serial: scan.serial || null, produced: scan.produced || null, gtin: scan.gtin } };
       return item ? { data: item } : fail('لا مادة بهذا الباركود في النسخة المحلية (المواد ذات الرصيد فقط).');
     }
     const byId = p.match(/^\/api\/items\/(\d+)$/);

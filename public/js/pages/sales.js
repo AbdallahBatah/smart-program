@@ -10,6 +10,7 @@ import { PAY_LABEL, openDocument, documentsChanged } from './documents.js';
 import { printDocument } from '../print.js';
 import { openPriceCheck, openMovements } from './item-tools.js';
 import { openQuickSearch, openCashSummary } from '../insights-ui.js';
+import { scanSummary } from '../gs1.js';
 import { recordLocalSale } from '../offline.js';
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
@@ -242,7 +243,17 @@ export async function salesPage(view) {
       return;
     }
     let lot = valid[0];
-    if (valid.length > 1) {
+    // قُرئ رمز العبوة (DataMatrix/QR): تُباع التشغيلة التي تاريخ انتهائها هو المطبوع على العبوة.
+    const scan = item.scan;
+    const scanned = scan?.expiry ? valid.find((l) => l.expiry === scan.expiry) || valid.find((l) => l.expiry && l.expiry.slice(0, 7) === scan.expiry.slice(0, 7)) : null;
+    if (scan) {
+      const info = scanSummary(scan);
+      if (scan.expiry && scan.expiry < now) toast(`تنبيه: العبوة المقروءة منتهية الصلاحية. ${info}`, 'error');
+      else if (scan.expiry && !scanned) toast(`${info}. لا تشغيلة في الرصيد بهذا التاريخ، فاختر التشغيلة يدوياً وراجع الرصيد.`, 'warning');
+      else if (info) toast(info, 'info');
+    }
+    if (scanned) lot = scanned;
+    else if (valid.length > 1) {
       lot = await chooser({
         title: item.name, message: 'للمادة أكثر من تشغيلة. الأولى أقربها انتهاءً.',
         options: valid.map((l) => ({ value: l, cells: [h('td', { class: 'num' }, `انتهاء ${formatDate(l.expiry)}`), h('td', { class: 'end num' }, `رصيد ${l.qty_text}`), h('td', { class: 'end num' }, h('b', {}, money(l.sale_fils)))] })),

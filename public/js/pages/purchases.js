@@ -1,3 +1,4 @@
+import { scanSummary } from '../gs1.js';
 import { api, lookups, refreshLookups } from '../api.js';
 import { h, money, toast, confirmDialog, promptDialog, setChildren, crudToolbar } from '../ui.js';
 import { takeEdit } from '../edit-bus.js';
@@ -106,10 +107,11 @@ export async function purchasesPage(view) {
     const picker = itemPicker({ placeholder: 'امسح الباركود أو اكتب اسم المادة ثم Enter', onPick: addLine });
 
     function addLine(item, preset = null) {
+      if (item.scan) toast(`قُرئ رمز العبوة: ${scanSummary(item.scan) || 'رقم المنتج فقط'}${item.scan.expiry ? '. عُبّئ تاريخ الانتهاء في السطر.' : ''}`, 'info');
       const tax = lookups.taxes.find((t) => t.id === item.tax_id);
       const line = {
         item, tax, qty: '1', bonus: '', cost: item.cost_fils ? fromFils(item.cost_fils) : '', disc: '', kind: lineKind,
-        sale: fromFils(item.sale_fils), saleManual: false, expiry: '', ...(preset || {}),
+        sale: fromFils(item.sale_fils), saleManual: false, expiry: item.scan?.expiry || '', ...(preset || {}),
       };
       const input = (value, cls, attrs = {}) => h('input', { type: 'text', inputMode: 'decimal', class: `num ltr ${cls}`, value, autocomplete: 'off', ...attrs });
       const qty = input(line.qty, 'w-qty', { 'aria-label': 'الكمية' });
