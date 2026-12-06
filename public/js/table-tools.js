@@ -5,7 +5,7 @@ const SKIP = (table) => table.classList.contains('lines') || table.dataset.plain
 
 function value(cell) {
   const text = (cell?.textContent || '').trim();
-  const date = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(text);
+  const date = /^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})/.exec(text);
   if (date) return { n: Number(`${date[3]}${date[2].padStart(2, '0')}${date[1].padStart(2, '0')}`), t: text };
   const num = text.replace(/[,٬\s%]/g, '');
   if (num !== '' && /^-?\d+(\.\d+)?$/.test(num)) return { n: Number(num), t: text };

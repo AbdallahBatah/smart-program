@@ -3,7 +3,7 @@ import { usersCard, can, session } from '../auth-ui.js';
 import { jofotaraCard } from '../jofotara-ui.js';
 import { supplierMergeCard } from '../stock-tools.js';
 import { openParties } from '../insights-ui.js';
-import { h, toast, confirmDialog, promptDialog, setChildren } from '../ui.js';
+import { h, toast, confirmDialog, promptDialog, setChildren, formatDateTime } from '../ui.js';
 
 const METHODS = [
   ['multiply', 'ضرب: التكلفة × (1 + الضريبة) × (1 + الربح)'],
@@ -188,7 +188,7 @@ export async function definitionsPage(view, { onLookupsChanged }) {
       minutes.value = s.minutes;
       key.placeholder = s.has_key ? 'المفتاح محفوظ. اكتب جديداً لتبديله' : 'مفتاح المزامنة (نفسه SYNC_KEY على الخادم)';
       setChildren(info,
-        h('div', {}, s.configured ? (s.last_ok_at ? `آخر ترحيل ناجح: ${new Date(`${s.last_ok_at.replace(' ', 'T')}Z`).toLocaleString('ar-JO', { dateStyle: 'short', timeStyle: 'short' })}` : 'لم يُرحَّل شيء بعد.') : 'المزامنة غير مفعّلة. البرنامج يعمل محلياً بالكامل.',
+        h('div', {}, s.configured ? (s.last_ok_at ? `آخر ترحيل ناجح: ${formatDateTime(`${s.last_ok_at.replace(' ', 'T')}Z`)}` : 'لم يُرحَّل شيء بعد.') : 'المزامنة غير مفعّلة. البرنامج يعمل محلياً بالكامل.',
           s.configured ? ` تغييرات بانتظار الترحيل: ${s.waiting.toLocaleString('en')}.` : ''),
         s.last_error ? h('div', { class: 'ai-error' }, s.last_error) : null);
     };

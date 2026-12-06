@@ -136,6 +136,6 @@ export function looseCodes(raw) {
 // نص قصير يُعرض للصيدلاني بعد القراءة.
 export function scanSummary(scan) {
   if (!scan) return '';
-  const date = (d) => (d ? `${d.slice(8)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : '');
+  const date = (d) => (d ? `${d.slice(8)}-${d.slice(5, 7)}-${d.slice(0, 4)}` : '');
   return [scan.expiry ? `الانتهاء ${date(scan.expiry)}` : '', scan.batch ? `التشغيلة ${scan.batch}` : '', scan.serial ? `التسلسلي ${scan.serial}` : '', scan.produced ? `الإنتاج ${date(scan.produced)}` : ''].filter(Boolean).join(' · ');
 }

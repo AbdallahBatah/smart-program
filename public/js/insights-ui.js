@@ -156,7 +156,7 @@ export function chartsView(root) {
     setChildren(out, h('p', { class: 'muted' }, 'جارٍ تجهيز الرسوم…'));
     try {
       const s = await api.get(`/api/reports-x/series?${new URLSearchParams(state)}`);
-      const labels = s.points.map((x) => (s.group === 'day' ? `${x.k.slice(8)}/${x.k.slice(5, 7)}` : x.k));
+      const labels = s.points.map((x) => (s.group === 'day' ? `${x.k.slice(8)}-${x.k.slice(5, 7)}` : x.k));
       const v = (key) => s.points.map((x) => (x[key] || 0) / 1000);
       const f3 = (n) => n.toLocaleString('en', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
       const hasGain = s.points.some((x) => x.gain_fils !== undefined);

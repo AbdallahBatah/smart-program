@@ -33,7 +33,7 @@ export function itemPicker({ placeholder, onPick }) {
     } else {
       // انتهاء قريب (خلال 90 يوماً) أو منتهٍ: بالأحمر.
       const soon = new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);
-      const expiry = (r) => (r.nearest_expiry ? h('span', { class: `num ${r.nearest_expiry <= soon ? 'exp-bad' : 'muted'}` }, `${r.nearest_expiry.slice(8)}/${r.nearest_expiry.slice(5, 7)}/${r.nearest_expiry.slice(0, 4)}`) : h('span', { class: 'muted' }, '—'));
+      const expiry = (r) => (r.nearest_expiry ? h('span', { class: `num ${r.nearest_expiry <= soon ? 'exp-bad' : 'muted'}` }, `${r.nearest_expiry.slice(8)}-${r.nearest_expiry.slice(5, 7)}-${r.nearest_expiry.slice(0, 4)}`) : h('span', { class: 'muted' }, '—'));
       setChildren(list,
         h('li', { class: 'head' }, h('span', {}, 'المادة'), h('span', {}, 'الرصيد'), h('span', {}, 'سعر الجمهور'), h('span', {}, 'أقرب انتهاء')),
         ...rows.map((r, i) =>

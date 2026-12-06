@@ -33,7 +33,14 @@ export function qty(value) {
 export function formatDate(iso) {
   if (!iso) return '—';
   const [y, m, d] = iso.slice(0, 10).split('-');
-  return `${d}/${m}/${y}`;
+  return `${d}-${m}-${y}`;
+}
+// تاريخ ووقت بصيغة يوم-شهر-سنة ثم الساعة، بتوقيت الجهاز.
+export function formatDateTime(value) {
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 // سجل إشعارات الجلسة: كل رسالة تظهر للمستخدم تُحفظ هنا ليراجعها من زر التنبيهات.

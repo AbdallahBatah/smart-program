@@ -133,7 +133,7 @@ export async function assistantPage(view) {
         shiftCard.hidden = false;
         setChildren(shiftCard, h('h3', {}, `مبيعات كل وردية لكل يوم: ${formatDate(r.from)} - ${formatDate(r.to)}`),
           h('p', { class: 'muted' }, `الصباحية (7 ص - 4 م): ${money(tot.morning_fils)}${share(tot.morning_fils)} في ${tot.morning_count.toLocaleString('en')} فاتورة · المسائية (4 م - 1 ص): ${money(tot.evening_fils)}${share(tot.evening_fils)} في ${tot.evening_count.toLocaleString('en')} فاتورة`),
-          chart({ labels: r.days.map((x) => `${x.date.slice(8)}/${x.date.slice(5, 7)}`), series: [
+          chart({ labels: r.days.map((x) => `${x.date.slice(8)}-${x.date.slice(5, 7)}`), series: [
             { name: 'الوردية الصباحية (دينار)', type: 'bar', values: r.days.map((x) => x.morning_fils / 1000), format: jod },
             { name: 'الوردية المسائية (دينار)', type: 'bar', values: r.days.map((x) => x.evening_fils / 1000), format: jod },
             ...(tot.unknown_fils ? [{ name: 'بلا وقت مسجَّل (دينار)', type: 'bar', values: r.days.map((x) => x.unknown_fils / 1000), format: jod }] : [])] }),
@@ -172,7 +172,7 @@ export async function assistantPage(view) {
       todayMethods,
       h('div', { class: 'dash-grid' },
         !d.can || d.can.all_shifts ?         h('section', { class: 'card' }, h('h3', {}, d.period ? `المبيعات من ${formatDate(d.from)} إلى ${formatDate(d.to)}` : 'المبيعات في آخر 14 يوماً'),
-          chart({ labels: d.days.map((x) => `${x.date.slice(8)}/${x.date.slice(5, 7)}`), series: [
+          chart({ labels: d.days.map((x) => `${x.date.slice(8)}-${x.date.slice(5, 7)}`), series: [
             { name: 'المبيعات (دينار)', type: 'bar', values: d.days.map((x) => x.total_fils / 1000), format: (n) => n.toLocaleString('en', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) },
             { name: 'عدد الفواتير', type: 'line', axis: 'right', values: d.days.map((x) => x.invoices), format: (n) => n.toLocaleString('en') }] })) : null,
         shiftCard,

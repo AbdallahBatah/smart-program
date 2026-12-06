@@ -740,3 +740,13 @@ tfoot tr.sum td { background: #f1f6f4; font-weight: 700; border-top: 2px solid #
 .picker-list li.empty-row { padding: 16px; font-size: 15px; }
 .comm .picker input { min-height: 44px; font-size: 15px; border-width: 1px; }
 @media (max-width: 700px) { .picker-list li { grid-template-columns: minmax(0, 1fr) 74px 84px 92px; gap: 6px; font-size: 14px; padding: 10px; } .picker input { font-size: 16px; min-height: 48px; } }
+
+/* ---------- حقل التاريخ يوم-شهر-سنة ---------- */
+.dmy-wrap { position: relative; display: inline-flex; align-items: stretch; vertical-align: middle; min-width: 132px; }
+label > .dmy-wrap, .field > .dmy-wrap, .rep-field > .dmy-wrap { display: flex; width: 100%; }
+.dmy-wrap > input.dmy { flex: 1; min-width: 0; width: 100%; direction: ltr; text-align: right; padding-left: 36px; padding-right: 12px; letter-spacing: .3px; }
+.dmy-wrap > .dmy-cal { position: absolute; inset-block: 1px; left: 1px; width: 32px; border: 0; background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center; border-radius: 6px; }
+.dmy-wrap > .dmy-cal:hover:not(:disabled) { color: var(--green); background: var(--green-soft); }
+.dmy-wrap > .dmy-cal:disabled { opacity: .4; cursor: default; }
+.dmy-wrap > input.dmy-native { position: absolute; inset-inline-end: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; padding: 0; border: 0; pointer-events: none; }
+.lines .dmy-wrap { min-width: 128px; }

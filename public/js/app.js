@@ -19,7 +19,8 @@ import { session, can, loadSession, loginScreen, setupScreen } from './auth-ui.j
 import { enableTableTools } from './table-tools.js';
 import { initOffline, offlineState, queueList, retryEntry, discardEntry, syncNow, localCopy } from './offline.js';
 import { printDocument } from './print.js';
-import { money, formatDate, confirmDialog } from './ui.js';
+import { money, formatDate, formatDateTime, confirmDialog } from './ui.js';
+import { installDayFirstDates } from './date-input.js';
 
 // الصلاحية المطلوبة لكل شاشة.
 const ROUTE_PERM = { assistant: 'ai', sales: 'sales', purchases: 'purchases', returns: 'returns', cash: 'cash', accounts: 'cash', insurance: 'insurance', accounting: 'accounting', stocktake: 'stocktake', reports: 'reports' };
@@ -76,9 +77,8 @@ async function render() {
 
 function tickClock() {
   const now = new Date();
-  document.getElementById('clock').textContent = now.toLocaleDateString('ar-JO', {
-    weekday: 'long', day: 'numeric', month: 'numeric', year: 'numeric', numberingSystem: 'latn',
-  });
+  const p2 = (n) => String(n).padStart(2, '0');
+  document.getElementById('clock').textContent = `${now.toLocaleDateString('ar-JO', { weekday: 'long' })}، ${p2(now.getDate())}-${p2(now.getMonth() + 1)}-${now.getFullYear()}`;
 }
 
 // تنبيهات النظام (منتهي، حد الطلب، استحقاقات) تظهر كعدد على زر التنبيهات.
@@ -214,7 +214,7 @@ async function boot() {
     if (session.version) document.getElementById('clock')?.after(h('div', { class: 'side-foot', style: 'opacity:.7;font-size:11px', title: 'رقم إصدار البرنامج' }, `الإصدار ${session.version}`));
     if (session.mirror) {
       // نسخة المتابعة على الخادم: وقت آخر تحديث من الصيدلية، وما ينتظر التنفيذ هناك.
-      const when = session.sync_last_at ? new Date(`${session.sync_last_at.replace(' ', 'T')}Z`).toLocaleString('ar-JO', { dateStyle: 'short', timeStyle: 'short' }) : 'لم يصل بعد';
+      const when = session.sync_last_at ? formatDateTime(`${session.sync_last_at.replace(' ', 'T')}Z`) : 'لم يصل بعد';
       const pendingBtn = h('button', { class: 'btn small', type: 'button', onclick: openMirrorPending }, `طلبات بانتظار الصيدلية: ${session.pending || 0}`);
       window.addEventListener('mirror-queued', async () => { try { pendingBtn.textContent = `طلبات بانتظار الصيدلية: ${(await api.get('/api/mirror/pending')).length}`; } catch { /* يبقى العدد السابق */ } });
       if (isAdmin()) {
@@ -271,4 +271,6 @@ async function boot() {
   });
 }
 
+// كل حقول التاريخ في البرنامج: يوم-شهر-سنة.
+installDayFirstDates();
 boot();

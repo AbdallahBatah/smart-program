@@ -1,6 +1,6 @@
 // شاشة الفوترة: ترحيل فواتير المبيعات إلى نظام الفوترة الوطني بالجملة حسب التاريخ وطريقة الدفع والحساب (للمدير).
 import { api } from '../api.js';
-import { h, money, formatDate, toast, setChildren, confirmDialog } from '../ui.js';
+import { h, money, formatDate, formatDateTime, toast, setChildren, confirmDialog } from '../ui.js';
 import { session } from '../auth-ui.js';
 import { openDocument } from './documents.js';
 
@@ -36,7 +36,7 @@ export async function einvoicePage(view) {
     let j;
     try { j = await api.get('/api/jofotara/job'); } catch { return; }
     if (!j || !STATUS[j.status]) return setChildren(jobBox);
-    const when = (iso) => (iso ? new Date(iso).toLocaleString('ar-JO', { dateStyle: 'short', timeStyle: 'short' }) : '');
+    const when = (iso) => (iso ? formatDateTime(iso) : '');
     setChildren(jobBox, h('section', { class: 'card' },
       h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, h('h3', {}, 'آخر ترحيل في الخلفية'), h('span', { class: `tag ${STATUS[j.status][0]}` }, STATUS[j.status][1]),
         h('span', { class: 'muted' }, `${formatDate(j.filter.from)} - ${formatDate(j.filter.to)} · بدأ ${when(j.started_at)}${j.user_name ? ` · ${j.user_name}` : ''}`)),
