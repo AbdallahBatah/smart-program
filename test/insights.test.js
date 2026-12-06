@@ -329,3 +329,48 @@ test('تعديل سعر المادة في فاتورة البيع: بالصلا�
     assert.equal(db.prepare('SELECT sale_fils FROM lots WHERE id = ?').get(line.lot_id).sale_fils, line.price_fils);
   } finally { await close(); }
 });
+
+test('العمولات: قريب الانتهاء ومادة ومورد وحساب، النسبة الأعلى مرة واحدة، لكل مستخدم، وللمدير فقط', async () => {
+  const { call, sell, db, close } = await start();
+  try {
+    const cookieOf = (r) => r.headers.get('set-cookie').split(';')[0];
+    const admin = cookieOf(await call('POST', '/api/setup', { username: 'admin', name: 'مدير', password: 'secret12' }));
+    await call('POST', '/api/users', { username: 'ph1', name: 'صيدلاني', password: 'secret12', role: 'pharmacist' }, admin);
+    const ph = cookieOf(await call('POST', '/api/login', { username: 'ph1', password: 'secret12' }));
+    const first = (await sell({}, ph)).body;
+    const line = db.prepare('SELECT item_id, lot_id, total_fils FROM document_lines WHERE document_id = ?').get(first.id);
+    const report = async (cookie = admin) => (await call('GET', '/api/commission/report', null, cookie));
+    assert.equal((await report(ph)).status, 403);
+    assert.equal((await report()).body.total_fils, 0);
+    // قريب الانتهاء: التشغيلة تنتهي خلال 60 يوماً والقاعدة 90 يوماً بنسبة 5%.
+    const soon = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10);
+    db.prepare('UPDATE lots SET expiry = ? WHERE id = ?').run(soon, line.lot_id);
+    assert.equal((await call('PUT', '/api/commission/rules', { rules: [{ kind: 'near', days: 90, pct: 5 }] }, ph)).status, 403);
+    assert.equal((await call('PUT', '/api/commission/rules', { rules: [{ kind: 'near', days: 90, pct: 5 }] }, admin)).status, 200);
+    const s2 = (await sell({}, ph)).body;
+    let r = (await report()).body;
+    assert.equal(r.total_fils, Math.round(s2.total_fils * 0.05));
+    assert.equal(r.users[0].user_name, 'صيدلاني');
+    assert.equal(r.users[0].near_fils, r.total_fils);
+    // عمولة المادة 8% أعلى من قريب الانتهاء: تُحسب هي وحدها، وعلى كل مبيعات المادة.
+    assert.equal((await call('PUT', `/api/commission/items/${line.item_id}`, { pct: 8 }, admin)).status, 200);
+    r = (await report()).body;
+    assert.equal(r.total_fils, Math.round(first.total_fils * 0.08) + Math.round(s2.total_fils * 0.08));
+    assert.equal(r.users[0].item_fils, r.total_fils);
+    // شريط البيع: عمولة المستخدم لنفسه، وللمدير المجموع وعمولة كل مستخدم.
+    const mine = (await call('GET', '/api/sales/today', null, ph)).body;
+    assert.equal(mine.commission_fils, r.total_fils);
+    const all = (await call('GET', '/api/sales/today', null, admin)).body;
+    assert.equal(all.users.find((u) => u.user_name === 'صيدلاني').commission_fils, r.total_fils);
+    // إلغاء عمولة المادة يعيد قريب الانتهاء، وإلغاء نسبته يصفّر العمولة.
+    await call('PUT', `/api/commission/items/${line.item_id}`, { pct: 0 }, admin);
+    assert.equal((await report()).body.total_fils, Math.round(s2.total_fils * 0.05));
+    await call('PUT', '/api/commission/rules', { rules: [{ kind: 'near', days: 90, pct: 0 }, { kind: 'supplier', supplier_id: 1, pct: 3 }] }, admin);
+    db.prepare('UPDATE items SET supplier_id = 1 WHERE id = ?').run(line.item_id);
+    r = (await report()).body;
+    assert.equal(r.users[0].supplier_fils, Math.round(first.total_fils * 0.03) + Math.round(s2.total_fils * 0.03));
+    const rules = (await call('GET', '/api/commission/rules', null, admin)).body;
+    assert.deepEqual(rules.rules.map((x) => x.kind).sort(), ['near', 'supplier']);
+    assert.equal((await call('PUT', '/api/commission/rules', { rules: [{ kind: 'near', days: 90, pct: 500 }] }, admin)).status, 400);
+  } finally { await close(); }
+});

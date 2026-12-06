@@ -306,7 +306,21 @@ export function createSyncClient(db, { getPort, internalToken, fetchImpl = fetch
     return { configured: !!(c.url && c.key), url: c.url, has_key: !!c.key, minutes: c.minutes, seeded: getSetting(db, 'sync_seeded', '') === '1', waiting,
       last_ok_at: state.last_ok_at || getSetting(db, 'sync_last_ok_at', null), last_error: state.last_error, running: state.running };
   };
-  return { run, start, status, ensureTracking, stop: () => clearTimeout(timer) };
+  // بعد أي تعديل (بيع، شراء، تعديل تاريخ): مزامنة قريبة حتى تظهر على نسخة المتابعة خلال أقل من دقيقة بدل انتظار الدورة.
+  let soon = null;
+  let started = false;
+  const startAll = () => { started = true; start(); };
+  function nudge() {
+    if (!started || soon) return;
+    soon = setTimeout(async () => {
+      soon = null;
+      const { url, key } = config();
+      if (!url || !key || state.running) return;
+      try { await run(); } catch (err) { log(`مزامنة: ${err.message}`); }
+    }, 20_000);
+    soon.unref?.();
+  }
+  return { run, start: startAll, status, ensureTracking, nudge, stop: () => { clearTimeout(timer); clearTimeout(soon); started = false; } };
 }
 
 // مسارات إعداد المزامنة على جهاز الصيدلية (للمدير).

@@ -619,14 +619,15 @@ export async function salesPage(view) {
         h('span', { title: tip }, t.mine ? 'مبيعاتي اليوم ' : 'مبيعات اليوم (الكل) ', h('b', { class: 'num' }, money(t.total_fils))),
         h('span', {}, 'الفواتير ', h('b', { class: 'num' }, t.count)),
         ...amounts(by).map((m) => h('span', {}, `${PAY_LABEL[m]} `, h('b', { class: 'num' }, money(by[m] || 0)))),
+        t.commission_fils ? h('span', { title: 'عمولة بيع المواد قريبة الانتهاء والمواد والحسابات التي عليها عمولة' }, t.mine ? 'عمولتي اليوم ' : 'عمولات اليوم ', h('b', { class: 'num' }, money(t.commission_fils))) : null,
         t.users?.length > 1 ? h('button', { class: 'btn small', type: 'button', onclick: () => {
           const dialog = h('dialog', { class: 'dialog' });
           dialog.append(h('h3', {}, `مبيعات اليوم لكل مستخدم · ${formatDate(t.date)}`),
-            h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'المستخدم'), h('th', {}, 'الفواتير'), h('th', {}, 'بطاقة'), h('th', {}, 'نقدي'), h('th', {}, 'ذمم'), h('th', {}, 'أخرى'), h('th', {}, 'المجموع'))),
+            h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'المستخدم'), h('th', {}, 'الفواتير'), h('th', {}, 'بطاقة'), h('th', {}, 'نقدي'), h('th', {}, 'ذمم'), h('th', {}, 'أخرى'), h('th', {}, 'المجموع'), h('th', {}, 'العمولة'))),
               h('tbody', {}, ...t.users.map((u) => h('tr', {}, h('td', {}, h('b', {}, u.user_name)), h('td', { class: 'num' }, u.count),
                 h('td', { class: 'num' }, money(u.methods.card || 0)), h('td', { class: 'num' }, money(u.methods.cash || 0)), h('td', { class: 'num' }, money(u.methods.credit || 0)),
                 h('td', { class: 'num' }, money(Object.entries(u.methods).filter(([m]) => !['card', 'cash', 'credit'].includes(m)).reduce((n, [, v]) => n + v, 0))),
-                h('td', { class: 'num' }, h('b', {}, money(u.total_fils))))))),
+                h('td', { class: 'num' }, h('b', {}, money(u.total_fils))), h('td', { class: 'num' }, money(u.commission_fils || 0)))))),
             h('div', { class: 'actions', style: 'margin-top:12px' }, h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'إغلاق')));
           dialog.addEventListener('close', () => dialog.remove());
           document.body.append(dialog); dialog.showModal();

@@ -19,6 +19,7 @@ import { registerAccounting } from './routes/accounting.js';
 import { registerJofotara } from './routes/jofotara.js';
 import { registerOffline } from './routes/offline.js';
 import { registerInsights } from './routes/insights.js';
+import { registerCommission } from './routes/commission.js';
 import { registerSync, registerSyncClient, createSyncClient, isMirror } from './sync.js';
 import { randomBytes } from 'node:crypto';
 import { createAuth } from './auth.js';
@@ -46,6 +47,7 @@ export function createApp(db = openDb(), aiOpts = {}) {
   registerJofotara(router, db, aiOpts);
   registerOffline(router, db, publicDir);
   registerInsights(router, db);
+  registerCommission(router, db);
   const env = aiOpts.env || process.env;
   // رمز داخلي لتنفيذ طلبات المحاسب القادمة من الخادم على هذا الجهاز بالمسار العادي.
   const internalToken = randomBytes(32).toString('hex');
@@ -103,6 +105,7 @@ export function createApp(db = openDb(), aiOpts = {}) {
         // من لا يملك صلاحية رؤية الكلفة لا تصله في شاشات المواد والبيع وكشف الفواتير. شاشات المشتريات لها صلاحيتها.
         if (user && !user.permissions.includes('see_cost') && /^\/api\/(items|sales|documents|stocktake|alerts|offline)/.test(url.pathname)) result = hideCost(result);
         if (res.writableEnded) return; // المعالج أرسل الرد بنفسه (تنزيل ملف)
+        if (req.method !== 'GET' && !url.pathname.startsWith('/api/sync')) syncClient?.nudge();
         return sendJson(res, 200, result);
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'الطريقة غير مسموحة');

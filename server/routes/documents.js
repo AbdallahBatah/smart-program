@@ -5,6 +5,7 @@ import { calcPurchase, calcSale, parseSaleQty, formatSaleQty } from '../../publi
 import { stockText } from './items.js';
 import { checkCreditParty } from './insights.js';
 import { seesAllShifts, shiftSince, businessDay, isAdminUser } from '../shift.js';
+import { commissionToday } from './commission.js';
 
 export const PREFIX = { purchase: 'PUR', stock_in: 'IN', sale: 'SAL', sale_return: 'RSL', purchase_return: 'RPU', stock_out: 'OUT', dispose: 'DSP', stocktake: 'STK', receipt: 'RCV', payment: 'PAY' };
 export const TYPE_LABEL = {
@@ -542,7 +543,10 @@ export function registerDocuments(router, db) {
       for (const r of db.prepare(`SELECT d.user_name AS user_name, p.method AS method, COALESCE(SUM(p.amount_fils), 0) AS amount_fils ${pay} GROUP BY d.user_name, p.method`).all(...args)) { const u = by.get(r.user_name || ''); if (u) u.methods[r.method] = r.amount_fils; }
       users = [...by.values()].sort((a, b) => b.total_fils - a.total_fils);
     }
-    return { date: day.date, shift: day.shift, ...head, methods, users, mine: !admin, user_name: admin ? null : me, shift_only: !admin };
+    // عمولة اليوم: للمستخدم عمولته هو، وللمدير المجموع وعمولة كل مستخدم.
+    const comm = commissionToday(db, admin ? null : me);
+    if (users) for (const u of users) u.commission_fils = comm.by_user[u.user_name === 'بلا مستخدم' ? '' : u.user_name] || 0;
+    return { date: day.date, shift: day.shift, ...head, methods, users, commission_fils: comm.total_fils, mine: !admin, user_name: admin ? null : me, shift_only: !admin };
   });
 
   router.get('/api/documents/:id', ({ params }) => loadDocument(db, intParam(params.id)));

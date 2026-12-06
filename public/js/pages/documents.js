@@ -20,6 +20,28 @@ export const documentsChanged = () => reloadVisibleList?.();
 
 // عرض مستند للقراءة في لوحة جانبية، مع التنقل بين مستندات النوع نفسه والطباعة.
 // saved: رسالة تأكيد خضراء تظهر أعلى المستند بعد حفظه مباشرة.
+// استعلام عن الرصيد المتبقي من مادة الآن، بتشغيلاتها وتواريخ انتهائها.
+async function showStock(itemId) {
+  let item;
+  try { item = await api.get(`/api/items/${itemId}`); } catch (err) { return toast(err.message, 'error'); }
+  const perBox = Math.max(1, item.strips_per_box || 1) * Math.max(1, item.pills_per_strip || 1);
+  const qty = (base) => { const boxes = Math.floor(base / perBox); const rest = base - boxes * perBox; return rest ? `${boxes} علبة و${rest} وحدة` : `${boxes}`; };
+  const soon = (expiry) => expiry && (Date.parse(expiry) - Date.now()) / 86400000 <= 90;
+  const dialog = h('dialog', { class: 'dialog', style: 'max-width:520px;width:92vw' });
+  dialog.append(
+    h('h3', { class: 'ltr' }, item.name),
+    h('p', {}, 'الرصيد المتبقي الآن: ', h('b', { class: 'num', style: 'font-size:20px' }, item.stock_text ?? qty(item.qty_base || 0))),
+    item.lots?.length
+      ? h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, h('th', {}, 'الانتهاء'), h('th', {}, 'الكمية'), h('th', {}, 'سعر البيع'))),
+        h('tbody', {}, ...item.lots.map((lot) => h('tr', {},
+          h('td', { class: 'num', style: soon(lot.expiry) ? 'color:var(--red);font-weight:600' : '' }, lot.expiry ? formatDate(lot.expiry) : 'بلا تاريخ'),
+          h('td', { class: 'num' }, lot.qty_text ?? qty(lot.qty_base)), h('td', { class: 'num' }, money(lot.sale_fils))))))
+      : h('p', { class: 'muted' }, 'لا رصيد من هذه المادة الآن.'),
+    h('div', { class: 'actions', style: 'margin-top:12px' }, h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'إغلاق')));
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog); dialog.showModal();
+}
+
 export async function openDocument(id, { saved = null } = {}) {
   let doc;
   try {
@@ -124,7 +146,7 @@ export async function openDocument(id, { saved = null } = {}) {
             h('th', {}, 'المادة'), h('th', {}, 'الانتهاء'), h('th', { class: 'end' }, 'الكمية'),
             isSale ? null : h('th', { class: 'end' }, 'بونص'),
             h('th', { class: 'end' }, isSale ? 'السعر' : 'سعر الشراء'),
-            h('th', { class: 'end' }, 'خصم'), h('th', { class: 'end' }, 'المجموع'))),
+            h('th', { class: 'end' }, 'خصم'), h('th', { class: 'end' }, 'المجموع'), h('th', {}))),
           h('tbody', {}, ...doc.lines.map((l) => h('tr', {},
             h('td', { class: 'ltr' }, l.item_name),
             h('td', { class: 'num' }, formatDate(l.expiry)),
@@ -132,7 +154,8 @@ export async function openDocument(id, { saved = null } = {}) {
             isSale ? null : h('td', { class: 'end num' }, l.bonus_base || ''),
             h('td', { class: 'end num' }, money(l.price_fils)),
             h('td', { class: 'end num' }, l.discount_pct ? `${l.discount_pct}%` : ''),
-            h('td', { class: 'end num' }, money(isSale ? l.total_fils : l.net_fils))))))),
+            h('td', { class: 'end num' }, money(isSale ? l.total_fils : l.net_fils)),
+            h('td', {}, h('button', { class: 'btn small', type: 'button', title: 'الرصيد المتبقي من المادة الآن وتشغيلاتها', onclick: () => showStock(l.item_id) }, 'الرصيد'))))))),
       h('div', { class: 'totals', style: 'max-width:340px;margin-inline-start:auto' },
         row('المجموع', money(doc.gross_fils)),
         doc.line_discount_fils ? row('خصم السطور', money(doc.line_discount_fils)) : null,

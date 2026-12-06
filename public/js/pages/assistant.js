@@ -6,6 +6,7 @@ import { openItemCard } from './item-card.js';
 import { openMovements } from './item-tools.js';
 import { chart } from '../chart.js';
 import { session } from '../auth-ui.js';
+import { commissionCard } from '../commission-ui.js';
 
 const boxes = (n) => (Math.round(n * 100) / 100).toLocaleString('en');
 
@@ -120,7 +121,8 @@ export async function assistantPage(view) {
     if (turn !== loads) return;
     // للمدير: مبيعات كل وردية لكل يوم (الصباحية 7 ص - 4 م، المسائية 4 م - 1 بعد منتصف الليل).
     const shiftCard = h('section', { class: 'card', hidden: true });
-    if (session.user?.role === 'admin' || !session.has_users) {
+    const isAdmin = session.user?.role === 'admin' || !session.has_users;
+    if (isAdmin) {
       const q = p || (() => { const t = new Date(); const f = new Date(t.getTime() - 13 * 86400000); const iso = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; return { from: iso(f), to: iso(t) }; })();
       api.get(`/api/reports-x/shifts?from=${q.from}&to=${q.to}`).then((r) => {
         if (turn !== loads) return;
@@ -162,6 +164,7 @@ export async function assistantPage(view) {
             { name: 'المبيعات (دينار)', type: 'bar', values: d.days.map((x) => x.total_fils / 1000), format: (n) => n.toLocaleString('en', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) },
             { name: 'عدد الفواتير', type: 'line', axis: 'right', values: d.days.map((x) => x.invoices), format: (n) => n.toLocaleString('en') }] })) : null,
         shiftCard,
+        isAdmin && !window.__DEMO__ ? commissionCard(p, { onChange: load }) : null,
         h('section', { class: 'card' }, h('h3', {}, d.period ? 'الأكثر مبيعاً في الفترة' : 'الأكثر مبيعاً في 30 يوماً'),
           table(d.top_items, [{ cell: itemLink }, { cls: 'num', cell: (r) => boxes(r.boxes) }, { cls: 'num', cell: (r) => (r.total_fils === undefined ? '' : money(r.total_fils)) },
             { cell: (r) => h('button', { class: 'btn small', type: 'button', title: 'كشف حركة المادة', onclick: () => openMovements(r) }, 'الحركة') }], 'لا مبيعات بعد.'),
@@ -186,4 +189,13 @@ export async function assistantPage(view) {
         : 'لتفعيل الذكاء الاصطناعي أضف المفتاح GEMINI_API_KEY في Secrets ثم أعد تشغيل البرنامج. المؤشرات أعلاه تعمل بدونه.'));
   }
   await load();
+  // اللوحة تتحدّث وحدها: كل دقيقة وعند العودة إلى النافذة، حتى يظهر أثر البيع وتعديل التواريخ والمخزون دون إعادة فتح الشاشة.
+  // لا تحديث أثناء الكتابة في خانة أو مع نافذة مفتوحة حتى لا يُقاطَع المستخدم.
+  const busy = () => document.querySelector('dialog[open]') || (document.activeElement && board.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName));
+  const refresh = () => { if (!board.isConnected) return stop(); if (!document.hidden && !busy()) load(); };
+  const timer = setInterval(refresh, 60_000);
+  const onShow = () => { if (!document.hidden) refresh(); };
+  function stop() { clearInterval(timer); document.removeEventListener('visibilitychange', onShow); window.removeEventListener('focus', onShow); }
+  document.addEventListener('visibilitychange', onShow);
+  window.addEventListener('focus', onShow);
 }
