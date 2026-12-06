@@ -34,6 +34,9 @@ test('كشف الأرباح والخسائر: مبيعات قبل الضريبة
     assert.equal(pl.sales_fils, net * 2);
     assert.equal(pl.cost_fils, 4000);
     assert.equal(pl.profit_fils, net * 2 - 4000);
+    assert.equal(pl.profit_with_tax_fils, pl.profit_fils + pl.tax_fils);
+    assert.equal(pl.sales_gross_fils - pl.sales_fils, pl.tax_fils);
+    assert.ok(pl.tax_fils > 0);
     assert.equal(pl.profit_pct, Math.round(((net * 2 - 4000) * 100000) / (net * 2)) / 1000);
     const line = db.prepare('SELECT id FROM document_lines WHERE document_id = ?').get(s1.id);
     await call('POST', '/api/sale-returns', { source_id: s1.id, lines: [{ source_line_id: line.id, qty: '1' }] });

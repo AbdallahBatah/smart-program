@@ -122,11 +122,15 @@ export function profitLossView(root) {
             row('مجموع المبيعات قبل الضريبة', 'Total Sales Without Tax', p.sales_fils), row('تكلفة المبيعات', 'Cost Sale', p.cost_fils),
             row('مجموع مردودات المبيعات', 'Total Return Sale', p.returns_fils), row('تكلفة مردودات المبيعات', 'Cost Return Sale', p.returns_cost_fils),
             row('مجموع الإتلاف', 'Total Dispose', p.dispose_fils), row('مجموع المصاريف', 'Total Expenses', p.expenses_fils)),
-            h('tfoot', {}, h('tr', { class: p.profit_fils < 0 ? 'neg' : '' }, h('td', {}, 'الربح'), h('td', { class: 'end num' }, jod(p.profit_fils)), h('td', { class: 'num' }, `${p.profit_pct.toFixed(3)}% ربح`)))),
+            h('tfoot', {},
+              h('tr', { class: p.profit_fils < 0 ? 'neg' : '' }, h('td', {}, 'الربح بدون ضريبة'), h('td', { class: 'end num' }, jod(p.profit_fils)), h('td', { class: 'num' }, `${p.profit_pct.toFixed(3)}% من المبيعات قبل الضريبة`)),
+              h('tr', {}, h('td', {}, 'ضريبة المبيعات (بعد المردودات)'), h('td', { class: 'end num' }, jod(p.tax_fils)), h('td', { class: 'ltr muted' }, 'Sales Tax')),
+              h('tr', { class: p.profit_with_tax_fils < 0 ? 'neg' : '' }, h('td', {}, 'الربح مع الضريبة'), h('td', { class: 'end num' }, jod(p.profit_with_tax_fils)), h('td', { class: 'num' }, `${p.profit_with_tax_pct.toFixed(3)}% من المبيعات شاملة الضريبة`)))),
           h('p', { class: 'muted' }, `${p.invoices.toLocaleString('en')} فاتورة بيع و${p.return_invoices.toLocaleString('en')} مرتجع. المبيعات بعد خصم الفاتورة وقبل الضريبة، والربح = المبيعات − كلفتها − (المردودات − كلفتها) − الإتلاف − المصاريف، والنسبة من المبيعات.`)),
         chart({ title: 'المبيعات والربح', labels, format: jod, series: [
           { name: 'المبيعات قبل الضريبة', type: 'bar', values: s.points.map((x) => x.net_fils / 1000), format: (v) => v.toFixed(3) },
-          { name: 'الربح', type: 'line', values: s.points.map((x) => (x.gain_fils || 0) / 1000), format: (v) => v.toFixed(3) }] }));
+          { name: 'الربح بدون ضريبة', type: 'line', values: s.points.map((x) => (x.gain_fils || 0) / 1000), format: (v) => v.toFixed(3) },
+          { name: 'الربح مع الضريبة', type: 'line', values: s.points.map((x) => (x.gain_with_tax_fils || 0) / 1000), format: (v) => v.toFixed(3) }] }));
     } catch (err) {
       setChildren(out, h('p', { class: 'ai-error' }, err.message));
     }
@@ -161,7 +165,8 @@ export function chartsView(root) {
           { name: 'المبيعات (دينار)', type: 'bar', values: v('sales_fils'), format: f3 },
           { name: 'عدد الفواتير', type: 'line', axis: 'right', values: s.points.map((x) => x.invoices), format: (n) => n.toLocaleString('en') }] }),
         hasGain ? chart({ title: 'الربحية', labels, series: [
-          { name: 'الربح (دينار)', type: 'bar', values: v('gain_fils'), format: f3 },
+          { name: 'الربح بدون ضريبة (دينار)', type: 'bar', values: v('gain_fils'), format: f3 },
+          { name: 'الربح مع الضريبة (دينار)', type: 'bar', values: v('gain_with_tax_fils'), format: f3 },
           { name: 'نسبة الربح %', type: 'line', axis: 'right', values: s.points.map((x) => (x.net_fils > 0 ? Math.max(-100, Math.min(100, Math.round((x.gain_fils * 1000) / x.net_fils) / 10)) : 0)), format: (n) => `${n}%` }] }) : null,
         chart({ title: 'المشتريات مقابل المبيعات', labels, series: [
           { name: 'المبيعات', type: 'bar', values: v('sales_fils'), format: f3 }, { name: 'المشتريات', type: 'bar', values: v('purchases_fils'), format: f3 }] }),

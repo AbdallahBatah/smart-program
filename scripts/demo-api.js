@@ -401,7 +401,10 @@ function dashboard() {
     const total = docs.reduce((s, d) => s + d.total_fils, 0);
     const tax = docs.reduce((s, d) => s + (d.tax_fils || 0), 0);
     const cost = docs.reduce((s, d) => s + (d.cost_fils || 0), 0);
-    return { invoices: docs.length, total_fils: total, tax_fils: tax, cost_fils: cost, returns_fils: 0, profit_fils: total - tax - cost };
+    const by = {};
+    for (const d of docs) for (const p of d.payments || []) by[p.method] = (by[p.method] || 0) + p.amount_fils;
+    return { invoices: docs.length, total_fils: total, tax_fils: tax, cost_fils: cost, returns_fils: 0, net_fils: total - tax, profit_fils: total - tax - cost, profit_with_tax_fils: total - cost,
+      methods: Object.entries(by).map(([method, amount_fils]) => ({ method, amount_fils })) };
   };
   const item = (id) => db.items.find((i) => i.id === id);
   const lotRow = (l) => {

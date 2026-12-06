@@ -2,7 +2,7 @@
 // أنواع الأعمدة: text، ltr، num (كمية)، money (فلس)، date، pct.
 import { notFound } from '../http.js';
 import { PAYABLES_SQL, RECEIVABLES_SQL } from './accounts.js';
-import { LINE_NET } from './insights.js';
+import { LINE_NET, LINE_GROSS } from './insights.js';
 
 const iso = (d) => d.toISOString().slice(0, 10);
 const PER_BOX = '(MAX(1, i.strips_per_box) * MAX(1, i.pills_per_strip))';
@@ -108,8 +108,8 @@ export const REPORTS = {
   },
   item_sales: {
     group: 'الفواتير والحركات', title: 'مبيعات المواد تجميعي', hint: 'كل مادة: الكمية المباعة والقيمة والربح.', filters: ['from', 'to'],
-    columns: [col('name', 'المادة', 'ltr'), col('boxes', 'الكمية', 'num'), col('total_fils', 'المبيعات', 'money', true), col('cost_fils', 'الكلفة', 'money', true), col('profit_fils', 'الربح', 'money', true)],
-    sql: `SELECT i.name, SUM(l.qty_base) * 1.0 / ${PER_BOX} AS boxes, SUM(l.total_fils) AS total_fils, SUM(l.cost_fils) AS cost_fils, SUM(l.total_fils - ${LINE_TAX} - l.cost_fils) AS profit_fils
+    columns: [col('name', 'المادة', 'ltr'), col('boxes', 'الكمية', 'num'), col('total_fils', 'المبيعات', 'money', true), col('cost_fils', 'الكلفة', 'money', true), col('profit_fils', 'الربح بدون ضريبة', 'money', true), col('profit_with_tax_fils', 'الربح مع الضريبة', 'money', true)],
+    sql: `SELECT i.name, SUM(l.qty_base) * 1.0 / ${PER_BOX} AS boxes, SUM(l.total_fils) AS total_fils, SUM(l.cost_fils) AS cost_fils, SUM(l.total_fils - ${LINE_TAX} - l.cost_fils) AS profit_fils, SUM(l.total_fils - l.cost_fils) AS profit_with_tax_fils
           FROM document_lines l JOIN documents d ON d.id = l.document_id JOIN items i ON i.id = l.item_id
           WHERE ${SALES} AND d.doc_date BETWEEN :from AND :to GROUP BY i.id ORDER BY total_fils DESC LIMIT 10000`,
   },
@@ -121,8 +121,8 @@ export const REPORTS = {
   },
   daily_sales: {
     group: 'الفواتير والحركات', title: 'المبيعات اليومية', hint: 'عدد الفواتير والمبيعات والربح لكل يوم.', filters: ['from', 'to'],
-    columns: [col('doc_date', 'التاريخ', 'date'), col('count', 'الفواتير', 'num', true), col('total_fils', 'المبيعات', 'money', true), col('tax_fils', 'الضريبة', 'money', true), col('cost_fils', 'الكلفة', 'money', true), col('profit_fils', 'الربح', 'money', true)],
-    sql: `SELECT d.doc_date, COUNT(*) AS count, SUM(d.total_fils) AS total_fils, SUM(${DOC_TAX}) AS tax_fils, SUM(d.cost_fils) AS cost_fils, SUM(d.total_fils - ${DOC_TAX} - d.cost_fils) AS profit_fils
+    columns: [col('doc_date', 'التاريخ', 'date'), col('count', 'الفواتير', 'num', true), col('total_fils', 'المبيعات', 'money', true), col('tax_fils', 'الضريبة', 'money', true), col('cost_fils', 'الكلفة', 'money', true), col('profit_fils', 'الربح بدون ضريبة', 'money', true), col('profit_with_tax_fils', 'الربح مع الضريبة', 'money', true)],
+    sql: `SELECT d.doc_date, COUNT(*) AS count, SUM(d.total_fils) AS total_fils, SUM(${DOC_TAX}) AS tax_fils, SUM(d.cost_fils) AS cost_fils, SUM(d.total_fils - ${DOC_TAX} - d.cost_fils) AS profit_fils, SUM(d.total_fils - d.cost_fils) AS profit_with_tax_fils
           FROM documents d WHERE ${SALES} AND d.doc_date BETWEEN :from AND :to GROUP BY d.doc_date ORDER BY d.doc_date`,
   },
   customers: {
@@ -209,8 +209,8 @@ export const REPORTS = {
   profit: {
     group: 'الأرباح والضريبة', title: 'الأرباح والخسائر', hint: 'بترتيب كشف Smart: المبيعات قبل الضريبة وبعد خصم الفاتورة، ناقص كلفتها، ناقص صافي المردودات والإتلاف والمصاريف.', filters: ['from', 'to'],
     columns: [col('label', 'البند'), col('amount_fils', 'المبلغ', 'money')],
-    sql: `WITH s AS (SELECT COALESCE(SUM(${LINE_NET}),0) AS t, COALESCE(SUM(l.cost_fils),0) AS c FROM document_lines l JOIN documents d ON d.id = l.document_id WHERE ${SALES} AND d.doc_date BETWEEN :from AND :to),
-               r AS (SELECT COALESCE(SUM(${LINE_NET}),0) AS t, COALESCE(SUM(l.cost_fils),0) AS c FROM document_lines l JOIN documents d ON d.id = l.document_id WHERE d.type = 'sale_return' AND d.status = 'posted' AND d.doc_date BETWEEN :from AND :to),
+    sql: `WITH s AS (SELECT COALESCE(SUM(${LINE_NET}),0) AS t, COALESCE(SUM(l.cost_fils),0) AS c, COALESCE(SUM(${LINE_GROSS}),0) AS g FROM document_lines l JOIN documents d ON d.id = l.document_id WHERE ${SALES} AND d.doc_date BETWEEN :from AND :to),
+               r AS (SELECT COALESCE(SUM(${LINE_NET}),0) AS t, COALESCE(SUM(l.cost_fils),0) AS c, COALESCE(SUM(${LINE_GROSS}),0) AS g FROM document_lines l JOIN documents d ON d.id = l.document_id WHERE d.type = 'sale_return' AND d.status = 'posted' AND d.doc_date BETWEEN :from AND :to),
                o AS (SELECT COALESCE(SUM(cost_fils),0) AS c FROM documents d WHERE d.type = 'dispose' AND d.status = 'posted' AND d.doc_date BETWEEN :from AND :to),
                e AS (SELECT COALESCE(SUM(amount_fils),0) AS a FROM cash_vouchers WHERE status = 'posted' AND type = 'payment' AND kind = 'expense' AND doc_date BETWEEN :from AND :to)
           SELECT 'مجموع المبيعات قبل الضريبة' AS label, s.t AS amount_fils FROM s
@@ -219,7 +219,9 @@ export const REPORTS = {
           UNION ALL SELECT 'تكلفة مردودات المبيعات', r.c FROM r
           UNION ALL SELECT 'مجموع الإتلاف', -o.c FROM o
           UNION ALL SELECT 'مجموع المصاريف', -e.a FROM e
-          UNION ALL SELECT 'الربح', s.t - s.c - (r.t - r.c) - o.c - e.a FROM s, r, o, e`,
+          UNION ALL SELECT 'الربح بدون ضريبة', s.t - s.c - (r.t - r.c) - o.c - e.a FROM s, r, o, e
+          UNION ALL SELECT 'ضريبة المبيعات (بعد المردودات)', (s.g - s.t) - (r.g - r.t) FROM s, r
+          UNION ALL SELECT 'الربح مع الضريبة', s.g - s.c - (r.g - r.c) - o.c - e.a FROM s, r, o, e`,
   },
   tax_summary: {
     group: 'الأرباح والضريبة', title: 'ملخص الضريبة', hint: 'ضريبة المبيعات والمشتريات حسب النسبة، والصافي المستحق. ضريبة مبيعات الأرشيف المنقول تقديرية من نسبة ضريبة المادة.', filters: ['from', 'to'],

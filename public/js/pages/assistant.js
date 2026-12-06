@@ -147,17 +147,29 @@ export async function assistantPage(view) {
       ? h('table', { class: 'mini' }, h('tbody', {}, ...rows.map((r) => h('tr', {}, ...cols.map((c) => h('td', { class: c.cls || '' }, c.cell(r)))))))
       : h('p', { class: 'muted' }, empty));
     const daysTag = (n) => h('span', { class: `tag ${n <= 30 ? 'bad' : n <= 60 ? 'warn' : 'info'}` }, `${n} يوم`);
+    // الربح بصيغتيه: بدون ضريبة (المبيعات قبل الضريبة − الكلفة) ومع الضريبة (المبيعات شاملة الضريبة − الكلفة).
+    const profitKpis = (label, x, cls = '') => (x && x.profit_fils !== undefined ? [
+      kpi(`ربح ${label} بدون ضريبة`, money(x.profit_fils), x.net_fils ? `${((x.profit_fils * 100) / x.net_fils).toFixed(1)}% من المبيعات قبل الضريبة` : 'المبيعات قبل الضريبة − الكلفة', cls),
+      kpi(`ربح ${label} مع الضريبة`, money(x.profit_with_tax_fils), x.total_fils ? `${((x.profit_with_tax_fils * 100) / x.total_fils).toFixed(1)}% من المبيعات شاملة الضريبة` : 'المبيعات شاملة الضريبة − الكلفة', cls)] : []);
+    const METHOD = { cash: 'نقدي', card: 'بطاقة / فيزا', cliq: 'كليك', credit: 'ذمم', insurance: 'تأمين', wallet: 'محفظة', bank: 'تحويل بنكي', cheque: 'شيك' };
+    const todayMethods = d.today?.methods?.length
+      ? h('section', { class: 'card', style: 'padding:10px 14px' }, h('div', { style: 'display:flex;gap:8px 22px;flex-wrap:wrap;align-items:center' },
+        h('b', {}, 'مبيعات اليوم حسب طريقة الدفع'),
+        ...d.today.methods.map((m) => h('span', {}, `${METHOD[m.method] || m.method} `, h('b', { class: 'num' }, money(m.amount_fils)))),
+        h('span', { class: 'muted' }, `المجموع ${money(d.today.methods.reduce((n, m) => n + m.amount_fils, 0))}`)))
+      : null;
     setChildren(board,
       h('div', { class: 'kpis' },
         d.period ? kpi('مبيعات الفترة', money(d.period.total_fils), `${d.period.invoices} فاتورة`, 'info') : null,
-        d.period && d.period.profit_fils !== undefined ? kpi('ربح الفترة', money(d.period.profit_fils), d.period.net_fils ? `${((d.period.profit_fils * 100) / d.period.net_fils).toFixed(1)}% من المبيعات قبل الضريبة` : '', 'info') : null,
-        d.today ? kpi('مبيعات اليوم', money(d.today.total_fils), `${d.today.invoices} فاتورة`) : null,
-        d.today && d.today.profit_fils !== undefined ? kpi('ربح اليوم', money(d.today.profit_fils), 'بعد الضريبة والكلفة') : null,
+        ...profitKpis('الفترة', d.period, 'info'),
+        d.today ? kpi('مبيعات اليوم', money(d.today.total_fils), `${d.today.invoices} فاتورة · يوم العمل من 7 صباحاً`) : null,
+        ...profitKpis('اليوم', d.today),
         d.month ? kpi('مبيعات الشهر', money(d.month.total_fils), `${d.month.invoices} فاتورة`) : null,
-        d.month && d.month.profit_fils !== undefined ? kpi('ربح الشهر', money(d.month.profit_fils), d.month.net_fils ? `${((d.month.profit_fils * 100) / d.month.net_fils).toFixed(1)}% من المبيعات قبل الضريبة` : '') : null,
+        ...profitKpis('الشهر', d.month),
         d.stock.cost_fils !== undefined ? kpi('قيمة المخزون بالكلفة', money(d.stock.cost_fils), `${d.stock.items} مادة`) : kpi('مواد لها رصيد', d.stock.items.toLocaleString('en'), 'مادة'),
         kpi('قريب الانتهاء (90 يوماً)', d.near_expiry_total.cost_fils === undefined ? d.near_expiry_total.lots.toLocaleString('en') : money(d.near_expiry_total.cost_fils), `${d.near_expiry_total.lots} تشغيلة`, d.near_expiry_total.lots ? 'warn' : ''),
         kpi('منتهٍ وله رصيد', d.expired_total.cost_fils === undefined ? d.expired_total.lots.toLocaleString('en') : money(d.expired_total.cost_fils), `${d.expired_total.lots} تشغيلة`, d.expired_total.lots ? 'bad' : '')),
+      todayMethods,
       h('div', { class: 'dash-grid' },
         !d.can || d.can.all_shifts ?         h('section', { class: 'card' }, h('h3', {}, d.period ? `المبيعات من ${formatDate(d.from)} إلى ${formatDate(d.to)}` : 'المبيعات في آخر 14 يوماً'),
           chart({ labels: d.days.map((x) => `${x.date.slice(8)}/${x.date.slice(5, 7)}`), series: [
@@ -189,13 +201,19 @@ export async function assistantPage(view) {
         : 'لتفعيل الذكاء الاصطناعي أضف المفتاح GEMINI_API_KEY في Secrets ثم أعد تشغيل البرنامج. المؤشرات أعلاه تعمل بدونه.'));
   }
   await load();
-  // اللوحة تتحدّث وحدها: كل دقيقة وعند العودة إلى النافذة، حتى يظهر أثر البيع وتعديل التواريخ والمخزون دون إعادة فتح الشاشة.
+  // اللوحة تتحدّث وحدها: كل 15 ثانية وعند العودة إلى النافذة وفور أي حفظ، حتى يظهر أثر البيع وتعديل التواريخ والمخزون دون إعادة فتح الشاشة.
   // لا تحديث أثناء الكتابة في خانة أو مع نافذة مفتوحة حتى لا يُقاطَع المستخدم.
   const busy = () => document.querySelector('dialog[open]') || (document.activeElement && board.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName));
   const refresh = () => { if (!board.isConnected) return stop(); if (!document.hidden && !busy()) load(); };
-  const timer = setInterval(refresh, 60_000);
+  const timer = setInterval(refresh, 15_000);
+  // أي حفظ في أي شاشة أو نافذة أخرى من البرنامج (بيع، شراء، تعديل مادة) يحدّث اللوحة فوراً.
+  let pending = null;
+  const onData = () => { clearTimeout(pending); pending = setTimeout(refresh, 400); };
+  window.addEventListener('pharmacy-data', onData);
+  let channel = null;
+  try { channel = new BroadcastChannel('pharmacy-data'); channel.onmessage = onData; } catch { /* متصفح بلا قنوات */ }
   const onShow = () => { if (!document.hidden) refresh(); };
-  function stop() { clearInterval(timer); document.removeEventListener('visibilitychange', onShow); window.removeEventListener('focus', onShow); }
+  function stop() { clearInterval(timer); clearTimeout(pending); window.removeEventListener('pharmacy-data', onData); channel?.close(); document.removeEventListener('visibilitychange', onShow); window.removeEventListener('focus', onShow); }
   document.addEventListener('visibilitychange', onShow);
   window.addEventListener('focus', onShow);
 }

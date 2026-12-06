@@ -23,6 +23,7 @@ async function offline(method, path, body) {
 
 // المدير على نسخة الويب: تحذير واحد في الجلسة قبل أول عملية تُنفَّذ في جهاز الصيدلية، ثم القرار له.
 const NO_WARN = /^\/api\/(login|logout|ai|mirror|sync|cash\/(vouchers|categories)|accounting|accounts\/opening|cheques)(\/|$)/;
+let dataChannel = null;
 async function request(method, path, body) {
   if (method !== 'GET' && window.__mirrorWarn && !window.__mirrorWarned && !NO_WARN.test(path)) {
     if (!(await window.__mirrorWarn())) throw new ApiError('أُلغيت العملية', null, 0);
@@ -52,6 +53,10 @@ async function request(method, path, body) {
   // نسخة المتابعة: الإدخال حُفظ طلباً يُنفَّذ في الصيدلية. يُبلَّغ المستخدم بدل متابعة الشاشة كأنه حُفظ.
   if (res.status === 202 && data?.queued) { window.dispatchEvent(new Event('mirror-queued')); throw new ApiError(data.message, null, 202); }
   noteOnline(method, path.split('?')[0], data);
+  // أي حفظ ناجح يُعلن للشاشات المفتوحة (في هذه النافذة وغيرها) لتحدّث أرقامها فوراً.
+  if (method !== 'GET' && !/^\/api\/(ai|login|logout|sync)/.test(path)) {
+    try { window.dispatchEvent(new Event('pharmacy-data')); (dataChannel ||= new BroadcastChannel('pharmacy-data')).postMessage(1); } catch { /* متصفح بلا قنوات */ }
+  }
   return data;
 }
 

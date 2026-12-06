@@ -15,6 +15,10 @@ const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
 export const LINE_NET = `(CASE WHEN d.legacy = 1 AND l.tax_fils = 0
   THEN CAST(ROUND(l.total_fils * (1.0 - CASE WHEN d.gross_fils > 0 THEN d.invoice_discount_fils * 1.0 / d.gross_fils ELSE 0 END) * 100.0 / (100.0 + l.tax_pct)) AS INTEGER)
   ELSE l.total_fils - l.tax_fils END)`;
+// قيمة السطر شاملة الضريبة بعد خصم الفاتورة. «الربح مع الضريبة» = هذه القيمة − الكلفة، و«بدون ضريبة» = LINE_NET − الكلفة.
+export const LINE_GROSS = `(CASE WHEN d.legacy = 1 AND l.tax_fils = 0
+  THEN CAST(ROUND(l.total_fils * (1.0 - CASE WHEN d.gross_fils > 0 THEN d.invoice_discount_fils * 1.0 / d.gross_fils ELSE 0 END)) AS INTEGER)
+  ELSE l.total_fils END)`;
 const METHODS = { cash: 'نقدي', credit: 'ذمم', card: 'بطاقة', cliq: 'كليك', wallet: 'محفظة', insurance: 'تأمين', bank: 'تحويل بنكي', cheque: 'شيك' };
 export const PARTY_KINDS = { account: 'حساب', customer: 'زبون', bank: 'بنك', supplier: 'مورد', employee: 'موظف', insurance: 'تأمين', pharmacy: 'صيدلية', doctor: 'طبيب' };
 const hash = (password, salt) => scryptSync(password, salt, 32).toString('hex');
@@ -56,7 +60,7 @@ export function registerInsights(router, db) {
     if (METHODS[method] || method === 'split') { extra.push('d.pay_mode = :method'); args.method = method; }
     const where = (type) => `d.type = '${type}' AND d.status = 'posted' AND d.doc_date BETWEEN :from AND :to${extra.length ? ` AND ${extra.join(' AND ')}` : ''}`;
     const lines = (type) => one(
-      `SELECT COALESCE(SUM(${LINE_NET}), 0) AS net, COALESCE(SUM(l.cost_fils), 0) AS cost, COALESCE(SUM(l.total_fils), 0) AS gross
+      `SELECT COALESCE(SUM(${LINE_NET}), 0) AS net, COALESCE(SUM(l.cost_fils), 0) AS cost, COALESCE(SUM(${LINE_GROSS}), 0) AS gross
        FROM document_lines l JOIN documents d ON d.id = l.document_id WHERE ${where(type)}`, args);
     const heads = (type) => one(`SELECT COUNT(*) AS n FROM documents d WHERE ${where(type)}`, args);
     const s = lines('sale');
@@ -75,7 +79,11 @@ export function registerInsights(router, db) {
       from, to, invoices: sh.n, return_invoices: rh.n,
       sales_fils: s.net, cost_fils: s.cost, returns_fils: r.net, returns_cost_fils: r.cost, dispose_fils: dispose, expenses_fils: expenses,
       profit_fils: profit, profit_pct: s.net > 0 ? Math.round((profit * 100000) / s.net) / 1000 : 0,
+      // مع الضريبة: المبيعات والمردودات بقيمتها شاملة الضريبة، والباقي كما هو.
+      sales_gross_fils: s.gross, returns_gross_fils: r.gross, tax_fils: (s.gross - s.net) - (r.gross - r.net),
+      profit_with_tax_fils: profit + (s.gross - s.net) - (r.gross - r.net),
     };
+    out.profit_with_tax_pct = s.gross > 0 ? Math.round((out.profit_with_tax_fils * 100000) / s.gross) / 1000 : 0;
     if (!canSeeCost()) throw new HttpError(403, 'لا تملك صلاحية رؤية الكلفة والربح');
     return out;
   });
@@ -85,7 +93,7 @@ export function registerInsights(router, db) {
     const { from, to } = range(query);
     const key = query.get('group') === 'month' ? 'substr(d.doc_date, 1, 7)' : 'd.doc_date';
     const sales = all(
-      `SELECT ${key} AS k, COUNT(DISTINCT d.id) AS invoices, SUM(l.total_fils) AS total_fils, SUM(${LINE_NET}) AS net_fils, SUM(l.cost_fils) AS cost_fils
+      `SELECT ${key} AS k, COUNT(DISTINCT d.id) AS invoices, SUM(l.total_fils) AS total_fils, SUM(${LINE_NET}) AS net_fils, SUM(${LINE_GROSS}) AS gross_fils, SUM(l.cost_fils) AS cost_fils
        FROM document_lines l JOIN documents d ON d.id = l.document_id
        WHERE d.type = 'sale' AND d.status = 'posted' AND d.doc_date BETWEEN :from AND :to GROUP BY ${key} ORDER BY ${key}`, { from, to });
     const purchases = all(
@@ -106,7 +114,7 @@ export function registerInsights(router, db) {
       points: keys.map((k) => {
         const a = sMap.get(k) || {};
         return { k, invoices: a.invoices || 0, sales_fils: a.total_fils || 0, net_fils: a.net_fils || 0,
-          ...(cost ? { gain_fils: (a.net_fils || 0) - (a.cost_fils || 0) } : {}), purchases_fils: pMap.get(k)?.total_fils || 0 };
+          ...(cost ? { gain_fils: (a.net_fils || 0) - (a.cost_fils || 0), gain_with_tax_fils: (a.gross_fils || 0) - (a.cost_fils || 0) } : {}), purchases_fils: pMap.get(k)?.total_fils || 0 };
       }),
       // الأرشيف بلا تفصيل دفعات: يُستعمل نوع الدفع المسجل على الفاتورة.
       methods: (methods.length ? methods : byPay).map((m) => ({ ...m, label: METHODS[m.method] || (m.method === 'split' ? 'مقسّم' : m.method) })),

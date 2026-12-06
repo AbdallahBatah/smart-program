@@ -47,6 +47,9 @@ test('لوحة المؤشرات: مبيعات اليوم والربح وقريب
   assert.equal(d.today.invoices, 1);
   assert.equal(d.today.total_fils, 6000);
   assert.equal(d.today.profit_fils, 6000 - d.today.tax_fils - d.today.cost_fils);
+  // الربح مع الضريبة = المبيعات شاملة الضريبة − الكلفة، وطرق الدفع كلها مجموعة.
+  assert.equal(d.today.profit_with_tax_fils, 6000 - d.today.cost_fils);
+  assert.equal(d.today.methods.reduce((n, m) => n + m.amount_fils, 0), d.today.total_fils);
   assert.equal(d.near_expiry.length, 1);
   assert.equal(d.near_expiry[0].expiry, soon);
   assert.equal(d.near_expiry[0].boxes, 8);

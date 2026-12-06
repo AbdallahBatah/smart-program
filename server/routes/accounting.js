@@ -103,6 +103,8 @@ export function registerAccounting(router, db) {
     const returns = move('4102');
     const cogs = move('5101');
     const gross = sales - returns - cogs;
+    // ضريبة المبيعات المحصَّلة في الفترة (بعد ضريبة المرتجعات): لعرض الربح مع الضريبة وبدونها.
+    const salesTax = -move('2102');
     const otherIncome = rows.filter((r) => r.code[0] === '4' && !['4101', '4102'].includes(r.code)).map((r) => ({ name: r.name, amount_fils: -(r.debit_fils - r.credit_fils) })).filter((r) => r.amount_fils);
     const expenses = rows.filter((r) => r.code[0] === '5' && r.code !== '5101').map((r) => ({ name: r.name, amount_fils: r.debit_fils - r.credit_fils })).filter((r) => r.amount_fils);
     const net = gross + otherIncome.reduce((s, r) => s + r.amount_fils, 0) - expenses.reduce((s, r) => s + r.amount_fils, 0);
@@ -115,8 +117,8 @@ export function registerAccounting(router, db) {
     const sum = (list) => list.reduce((s, r) => s + r.amount_fils, 0);
     return {
       from, to,
-      trading: { sales_fils: sales, returns_fils: returns, net_sales_fils: sales - returns, cogs_fils: cogs, gross_fils: gross },
-      income: { gross_fils: gross, other_income: otherIncome, expenses, net_fils: net },
+      trading: { sales_fils: sales, returns_fils: returns, net_sales_fils: sales - returns, cogs_fils: cogs, gross_fils: gross, sales_tax_fils: salesTax, gross_with_tax_fils: gross + salesTax },
+      income: { gross_fils: gross, other_income: otherIncome, expenses, net_fils: net, sales_tax_fils: salesTax, net_with_tax_fils: net + salesTax },
       balance: { assets, liabilities, equity, assets_fils: sum(assets), liabilities_fils: sum(liabilities), equity_fils: sum(equity) },
     };
   });
