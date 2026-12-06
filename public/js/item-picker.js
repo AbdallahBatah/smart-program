@@ -38,7 +38,7 @@ export function itemPicker({ placeholder, onPick }) {
         h('li', { class: 'head' }, h('span', {}, 'المادة'), h('span', {}, 'الرصيد'), h('span', {}, 'سعر الجمهور'), h('span', {}, 'أقرب انتهاء')),
         ...rows.map((r, i) =>
           h('li', { class: i === active ? 'active' : '', onmousedown: (e) => { e.preventDefault(); pick(r.id); } },
-            h('span', { class: 'ltr name' }, r.name),
+            h('span', { class: 'ltr name' }, h('b', {}, r.name), r.code ? h('small', { class: 'num' }, r.code) : null),
             h('span', { class: `num ${r.qty_base > 0 ? '' : 'exp-bad'}` }, r.stock_text || '0'),
             h('b', { class: 'num' }, money(r.sale_fils)),
             expiry(r))));
@@ -49,7 +49,7 @@ export function itemPicker({ placeholder, onPick }) {
   async function search(q) {
     const mine = ++requestId;
     try {
-      const result = await api.get(`/api/items?limit=10&q=${encodeURIComponent(q)}`);
+      const result = await api.get(`/api/items?limit=15&q=${encodeURIComponent(q)}`);
       if (mine !== requestId) return null;
       rows = result.rows;
       active = 0;
