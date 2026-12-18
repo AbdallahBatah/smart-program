@@ -17,11 +17,12 @@ const dec = (n) => {
 const amount = (tag, n) => `<cbc:${tag} currencyID="JO">${dec(n)}</cbc:${tag}>`;
 
 // يحسب سطور الفاتورة بدقة 9 خانات من المبلغ الذي دفعه الزبون (شامل الضريبة) حتى تنطبق معادلات النظام تماماً.
-export function einvLines(lines, zeroCategory = 'Z') {
+// taxKind: 'sales' مسجّل في ضريبة المبيعات (012/022)، 'income' ضريبة دخل فقط (011/021) بلا أي ضريبة في الملف.
+export function einvLines(lines, zeroCategory = 'Z', taxKind = 'sales') {
   return lines.map((l, i) => {
     const perBox = Math.max(1, l.strips_per_box) * Math.max(1, l.pills_per_strip);
     const qty = l.qty_base / perBox;
-    const rate = Number(l.tax_pct) || 0;
+    const rate = taxKind === 'income' ? 0 : Number(l.tax_pct) || 0;
     const total = l.total_fils / 1000;
     const net = total / (1 + rate / 100);
     const tax = net * (rate / 100);
@@ -30,17 +31,18 @@ export function einvLines(lines, zeroCategory = 'Z') {
 }
 
 // يبني ملف XML للفاتورة (388) أو لفاتورة الإرجاع (381). original: الفاتورة الأصلية للإرجاع.
-export function buildInvoiceXml({ doc, lines, seller, original = null }) {
+export function buildInvoiceXml({ doc, lines, seller, original = null, taxKind = 'sales' }) {
+  const sales = taxKind !== 'income';
   const isReturn = doc.type === 'sale_return';
   const credit = (original || doc).pay_mode === 'credit' || (original || doc).insurance_fils > 0;
-  const typeName = `0${credit ? 2 : 1}2`; // محلية + نقدي/ذمم + ضريبة عامة
+  const typeName = `0${credit ? 2 : 1}${sales ? 2 : 1}`; // محلية + نقدي/ذمم + (1 دخل / 2 مبيعات عامة)
   const buyer = esc(doc.party_name || (credit ? 'عميل ذمم' : 'عميل نقدي'));
   const sum = (k) => lines.reduce((s, l) => s + l[k], 0);
   const lineXml = lines.map((l) =>
     `<cac:InvoiceLine><cbc:ID>${l.id}</cbc:ID><cbc:InvoicedQuantity unitCode="PCE">${dec(l.qty)}</cbc:InvoicedQuantity>${amount('LineExtensionAmount', l.net)}` +
-    `<cac:TaxTotal>${amount('TaxAmount', l.tax)}${amount('RoundingAmount', l.total)}<cac:TaxSubtotal>${isReturn ? amount('TaxableAmount', l.net) : ''}${amount('TaxAmount', l.tax)}` +
+    (!sales ? '' : `<cac:TaxTotal>${amount('TaxAmount', l.tax)}${amount('RoundingAmount', l.total)}<cac:TaxSubtotal>${isReturn ? amount('TaxableAmount', l.net) : ''}${amount('TaxAmount', l.tax)}` +
     `<cac:TaxCategory><cbc:ID schemeAgencyID="6" schemeID="UN/ECE 5305">${l.category}</cbc:ID><cbc:Percent>${Number(l.rate)}</cbc:Percent>` +
-    `<cac:TaxScheme><cbc:ID schemeAgencyID="6" schemeID="UN/ECE 5153">VAT</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal></cac:TaxTotal>` +
+    `<cac:TaxScheme><cbc:ID schemeAgencyID="6" schemeID="UN/ECE 5153">VAT</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal></cac:TaxTotal>`) +
     `<cac:Item><cbc:Name>${esc(l.name)}</cbc:Name></cac:Item>` +
     `<cac:Price>${amount('PriceAmount', l.price)}${isReturn ? '<cbc:BaseQuantity unitCode="C62">1</cbc:BaseQuantity>' : ''}` +
     `<cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:AllowanceChargeReason>DISCOUNT</cbc:AllowanceChargeReason>${amount('Amount', 0)}</cac:AllowanceCharge></cac:Price></cac:InvoiceLine>`).join('');
@@ -60,7 +62,7 @@ export function buildInvoiceXml({ doc, lines, seller, original = null }) {
     `<cac:SellerSupplierParty><cac:Party><cac:PartyIdentification><cbc:ID>${esc(seller.incomeSource)}</cbc:ID></cac:PartyIdentification></cac:Party></cac:SellerSupplierParty>` +
     (isReturn ? `<cac:PaymentMeans><cbc:PaymentMeansCode listID="UN/ECE 4461">10</cbc:PaymentMeansCode><cbc:InstructionNote>${esc(doc.notes || 'مرتجع من الزبون')}</cbc:InstructionNote></cac:PaymentMeans>` : '') +
     `<cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:AllowanceChargeReason>discount</cbc:AllowanceChargeReason>${amount('Amount', 0)}</cac:AllowanceCharge>` +
-    `<cac:TaxTotal>${amount('TaxAmount', sum('tax'))}</cac:TaxTotal>` +
+    (sales ? `<cac:TaxTotal>${amount('TaxAmount', sum('tax'))}</cac:TaxTotal>` : '') +
     `<cac:LegalMonetaryTotal>${amount('TaxExclusiveAmount', sum('net'))}${amount('TaxInclusiveAmount', sum('total'))}${amount('AllowanceTotalAmount', 0)}${amount('PayableAmount', sum('total'))}</cac:LegalMonetaryTotal>` +
     lineXml + '</Invoice>';
 }
@@ -72,6 +74,7 @@ export function registerJofotara(router, db, opts = {}) {
     clientId: getSetting(db, 'jofotara_client_id', ''), secret: getSetting(db, 'jofotara_secret', ''), incomeSource: getSetting(db, 'jofotara_income_source', ''),
     tin: getSetting(db, 'jofotara_tin', ''), name: getSetting(db, 'jofotara_name', '') || getSetting(db, 'pharmacy_name', ''),
     zeroCategory: getSetting(db, 'jofotara_zero_category', 'Z') === 'O' ? 'O' : 'Z',
+    taxKind: getSetting(db, 'jofotara_tax_kind', 'income') === 'sales' ? 'sales' : 'income',
   });
   const UNSENT = "type IN ('sale','sale_return') AND status = 'posted' AND legacy = 0 AND (einv_status IS NULL OR einv_status = 'NOT_SUBMITTED')";
   // قواعد الإرسال: أي طرق دفع تُرسل، وأي حسابات تُستثنى أو تُقصر عليها.
@@ -105,7 +108,7 @@ export function registerJofotara(router, db, opts = {}) {
     if (c.secret && getSetting(db, 'jofotara_secret_set', '') !== '1') setSetting(db, 'jofotara_secret_set', '1');
     const hasSecret = !!c.secret || getSetting(db, 'jofotara_secret_set', '') === '1';
     return {
-      client_id: c.clientId, has_secret: hasSecret, income_source: c.incomeSource, tin: c.tin, name: c.name, zero_category: c.zeroCategory, ready: ready({ ...c, secret: hasSecret }),
+      client_id: c.clientId, has_secret: hasSecret, income_source: c.incomeSource, tin: c.tin, name: c.name, zero_category: c.zeroCategory, tax_kind: c.taxKind, ready: ready({ ...c, secret: hasSecret }),
       methods: rules().methods, party_mode: rules().mode, parties: JSON.parse(getSetting(db, 'jofotara_parties', '[]') || '[]'),
       unsent: eligible().length, skipped: pending().length - eligible().length,
       rejected: one("SELECT COUNT(*) AS n FROM documents WHERE einv_status = 'NOT_SUBMITTED' AND status = 'posted'").n,
@@ -130,6 +133,7 @@ export function registerJofotara(router, db, opts = {}) {
     }
     if (b.name !== undefined) setSetting(db, 'jofotara_name', clean(b.name));
     if (b.zero_category !== undefined) setSetting(db, 'jofotara_zero_category', b.zero_category === 'O' ? 'O' : 'Z');
+    if (b.tax_kind !== undefined) setSetting(db, 'jofotara_tax_kind', b.tax_kind === 'sales' ? 'sales' : 'income');
     if (Array.isArray(b.methods)) setSetting(db, 'jofotara_methods', JSON.stringify(b.methods.filter((m) => METHODS.includes(m))));
     if (b.party_mode !== undefined) setSetting(db, 'jofotara_party_mode', ['except', 'only'].includes(b.party_mode) ? b.party_mode : 'all');
     if (Array.isArray(b.parties)) setSetting(db, 'jofotara_parties', JSON.stringify([...new Set(b.parties.map((x) => String(x).trim()).filter(Boolean))].slice(0, 500)));
@@ -163,9 +167,9 @@ export function registerJofotara(router, db, opts = {}) {
     // فاتورة الأرشيف: خصم الفاتورة غير موزَّع على سطورها، فيُوزَّع بالنسبة حتى يساوي المجموع ما دفعه الزبون.
     const lineSum = valued.reduce((s, r) => s + r.total_fils, 0);
     if (doc.legacy && lineSum > 0 && doc.total_fils > 0 && lineSum !== doc.total_fils) valued = valued.map((r) => ({ ...r, total_fils: (r.total_fils * doc.total_fils) / lineSum }));
-    const lines = einvLines(valued, c.zeroCategory);
+    const lines = einvLines(valued, c.zeroCategory, c.taxKind);
     if (!lines.length) throw bad('الفاتورة بلا سطور ذات قيمة.');
-    return { c, doc, xml: buildInvoiceXml({ doc, lines, seller: c, original }) };
+    return { c, doc, xml: buildInvoiceXml({ doc, lines, seller: c, original, taxKind: c.taxKind }) };
   }
 
   async function send(docId) {
@@ -188,6 +192,10 @@ export function registerJofotara(router, db, opts = {}) {
     const errors = [...(data.EINV_RESULTS?.ERRORS || [])].map((e) => e.EINV_MESSAGE).filter(Boolean);
     const HINT = { 403: 'رقم المستخدم أو المفتاح السري غير صحيح.', 401: 'رقم المستخدم أو المفتاح السري غير صحيح أو غير مفعّل.', 500: 'راجع الرقم الضريبي وتسلسل مصدر الدخل، ثم رقم المستخدم والمفتاح السري، ونسب الضريبة.', 504: 'نظام الفوترة لا يستجيب الآن. حاول لاحقاً.' };
     const ok = ['SUBMITTED', 'ALREADY_SUBMITTED'].includes(status) && !!data.EINV_QR;
+    // نوع الفاتورة لا يطابق تسجيل المنشأة في بوابة الفوترة (دخل 011 أم مبيعات 012).
+    if (!ok && errors.some((e) => /not (authorized|allowed) to (submit|issue) this (type of invoice|invoice type)/i.test(e))) {
+      errors.unshift(`نوع الفاتورة المرسل (${c.taxKind === 'income' ? 'ضريبة دخل 011/021' : 'ضريبة مبيعات 012/022'}) لا يطابق تسجيل الصيدلية في بوابة الفوترة. غيّر «نوع الفاتورة الضريبي» من إعدادات الفوترة ثم أعد الإرسال.`);
+    }
     const message = ok ? '' : [HINT[res.status], ...errors, data.EINV_MESSAGE].filter(Boolean).join(' | ') || `رد غير متوقع من نظام الفوترة (${res.status})`;
     db.prepare("UPDATE documents SET einv_status = ?, einv_qr = COALESCE(?, einv_qr), einv_error = ?, einv_sent_at = datetime('now') WHERE id = ?").run(ok ? status : 'NOT_SUBMITTED', ok ? data.EINV_QR : null, ok ? null : message, docId);
     log(res.status, status, ok ? 'OK' : message);

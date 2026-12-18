@@ -89,6 +89,7 @@ export function jofotaraCard() {
     const tin = h('input', { type: 'text', class: 'num ltr', value: s.tin, placeholder: 'الرقم الضريبي للصيدلية' });
     const name = h('input', { type: 'text', value: s.name, placeholder: 'كما هو مسجل في ضريبة الدخل والمبيعات' });
     const zero = h('select', {}, h('option', { value: 'Z', selected: s.zero_category === 'Z' }, 'معفاة من الضريبة (Z)'), h('option', { value: 'O', selected: s.zero_category === 'O' }, 'خاضعة لنسبة الصفر (O)'));
+    const taxKind = h('select', {}, h('option', { value: 'income', selected: s.tax_kind !== 'sales' }, 'ضريبة دخل (011 نقدي / 021 ذمم) — بلا ضريبة مبيعات'), h('option', { value: 'sales', selected: s.tax_kind === 'sales' }, 'ضريبة مبيعات عامة (012 نقدي / 022 ذمم)'));
     const methods = new Set(s.methods);
     const mode = h('select', {}, ...[['all', 'كل الحسابات'], ['except', 'كل الحسابات ما عدا المذكورة'], ['only', 'الحسابات المذكورة فقط']].map(([v, t]) => h('option', { value: v, selected: s.party_mode === v }, t)));
     const parties = h('textarea', { rows: 3, placeholder: 'اسم حساب في كل سطر، كما يُكتب في خانة اسم الحساب بالفاتورة' }, s.parties.join('\n'));
@@ -97,7 +98,7 @@ export function jofotaraCard() {
     drawParties();
     const save = async () => {
       try {
-        await api.put('/api/jofotara/settings', { client_id: clientId.value, secret: secret.value, income_source: income.value, tin: tin.value, name: name.value, zero_category: zero.value,
+        await api.put('/api/jofotara/settings', { client_id: clientId.value, secret: secret.value, income_source: income.value, tin: tin.value, name: name.value, zero_category: zero.value, tax_kind: taxKind.value,
           methods: [...methods], party_mode: mode.value, parties: parties.value.split('\n') });
         toast('حُفظت إعدادات الفوترة');
         draw();
@@ -126,6 +127,7 @@ export function jofotaraCard() {
         h('div', { class: 'field w3' }, h('label', {}, 'تسلسل مصدر الدخل'), income),
         h('div', { class: 'field w3' }, h('label', {}, 'الرقم الضريبي'), tin),
         h('div', { class: 'field w6' }, h('label', {}, 'اسم البائع المسجل'), name),
+        h('div', { class: 'field w6' }, h('label', {}, 'نوع الفاتورة الضريبي (حسب تسجيل الصيدلية في بوابة الفوترة)'), taxKind),
         h('div', { class: 'field w6' }, h('label', {}, 'المواد بضريبة 0% تُرسل على أنها'), zero)),
       h('h4', { class: 'bs-head' }, 'قواعد الإرسال'),
       h('p', { class: 'muted' }, 'لا يُرسل البرنامج أي فاتورة تلقائياً. الإرسال بزر «إرسال إلى الفوترة» داخل كل فاتورة مبيعات، أو بزر «إرسال حسب القواعد» أدناه.'),

@@ -100,6 +100,8 @@ export function prepareSmartDump(buffer) {
   // حسابات شركات التأمين (النوع 7): فاتورتها ذمم على الشركة، واسم المريض يُحفظ في الملاحظات.
   // ما رحّله Smart إلى نظام الفوترة الوطني (جدول ردود الفوترة): يُعلَّم مرحَّلاً حتى لا يُرسل ثانية.
   const submitted = new Map(rows('JSONRESPONSE').filter((r) => (clean(r.INVSTATE) === 'SUBMITTED' || clean(r.QRCODE)) && r.INVORDERS).map((r) => [String(r.INVORDERS), clean(r.QRCODE) || null]));
+  // الأيام التي رحّلها Smart مجمّعة (النوع 3: صافي مبيعات اليوم كفاتورة واحدة): كل مبيعات ومرتجعات ذلك اليوم تُعدّ مرحَّلة.
+  const submittedDays = new Set(rows('JSONRESPONSE').filter((r) => Number(r.INVTYPE) === 3 && /SUBMITTED/.test(clean(r.INVSTATE)) && r.INVOICEDATE).map((r) => day(r.INVOICEDATE)));
   const insurers = new Set(rows('ACCOUNTS').filter((a) => Number(a.ACCOUNTTYPE) === 7).map((a) => a.ORDERNO));
   const users = new Map(rows('USERS').map((u) => [u.ORDERNO, clean(u.USERNAME)]));
 
@@ -185,7 +187,7 @@ export function prepareSmartDump(buffer) {
       const name = clean(head.ACCOUNTSNAME) || accounts.get(head.ACCOUNTORDERS) || '';
       documents.push({
         type, seq: head.AUTONO || 0, old_no: head.ORDERNO, legacy_ref: head.ORDERS,
-        einv: isSaleSide && submitted.has(String(head.ORDERS)) ? { qr: submitted.get(String(head.ORDERS)) } : null,
+        einv: isSaleSide && submitted.has(String(head.ORDERS)) ? { qr: submitted.get(String(head.ORDERS)) } : isSaleSide && submittedDays.has(day(head.INVOICEDATE)) ? { qr: null } : null,
         doc_date: day(head.INVOICEDATE), doc_time: clean(head.INVTIME) || null,
         supplier: isSaleSide ? null : name || null,
         party_name: isSaleSide ? (insurers.has(head.ACCOUNTORDERS) ? accounts.get(head.ACCOUNTORDERS) || name : clean(head.PATIENTNAME) || name) || null : null,

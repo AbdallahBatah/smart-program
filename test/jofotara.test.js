@@ -162,3 +162,18 @@ test('شاشة الفوترة: الترحيل بالجملة حسب التاري
     assert.equal((await call('GET', '/api/jofotara/batch?from=x&to=y&methods=cash')).status, 400);
   } finally { await close(); }
 });
+
+test('فاتورة ضريبة الدخل (011/021): بلا أي عنصر ضريبة والمبلغ هو ما دفعه الزبون', () => {
+  const seller = { tin: '12345678', name: 'صيدلية', incomeSource: '16683693' };
+  const lines = einvLines([{ item_name: 'PANADOL', qty_base: 2, strips_per_box: 1, pills_per_strip: 1, tax_pct: 4, total_fils: 6000 }], 'Z', 'income');
+  assert.equal(lines[0].tax, 0);
+  assert.equal(lines[0].net, 6);
+  const doc = { type: 'sale', number: 'SAL-000002', einv_uuid: 'u-3', einv_icv: 9, doc_date: '2026-12-18', pay_mode: 'cash', insurance_fils: 0 };
+  const xml = buildInvoiceXml({ doc, lines, seller, taxKind: 'income' });
+  assert.ok(xml.includes('<cbc:InvoiceTypeCode name="011">388</cbc:InvoiceTypeCode>'));
+  assert.ok(!xml.includes('<cac:TaxTotal>') && !xml.includes('<cbc:Percent>'));
+  assert.ok(xml.includes('<cbc:TaxExclusiveAmount currencyID="JO">6.000</cbc:TaxExclusiveAmount><cbc:TaxInclusiveAmount currencyID="JO">6.000</cbc:TaxInclusiveAmount>'));
+  assert.ok(xml.includes('<cbc:PriceAmount currencyID="JO">3.000</cbc:PriceAmount>'));
+  const credit = buildInvoiceXml({ doc: { ...doc, pay_mode: 'credit' }, lines, seller, taxKind: 'income' });
+  assert.ok(credit.includes('name="021">388<'));
+});
