@@ -178,7 +178,8 @@ export function prepareSmartDump(buffer) {
           discount_pct: parseFloat(clean(l.DISCOUNT)) || 0,
           tax_pct: Number(l.TAX) || 0, tax_fils: fils(l.TAXAMOUNT), total_fils: total,
           // كلفة المبيعات كما في كشف أرباح Smart: متوسط الكلفة المسجل على السطر × الكمية.
-          cost_fils: isSaleSide ? Math.round((fils(l.AVGCOST || l.COSTPRICE) * qty) / item.per_box) : 0,
+          // مرتجع المبيعات في Smart يُكتب متوسط كلفته بسعر البيع (خلل معروف)، فتؤخذ كلفته من سعر الكلفة حتى يُخصم ربحه فعلاً.
+          cost_fils: isSaleSide ? Math.round((fils(type === 'sale_return' ? (l.COSTPRICE || l.AVGCOST) : (l.AVGCOST || l.COSTPRICE)) * qty) / item.per_box) : 0,
         };
       }).filter(Boolean);
       const lineSum = lines.reduce((s, l) => s + l.total_fils, 0);
