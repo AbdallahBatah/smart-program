@@ -25,6 +25,7 @@ import { installDayFirstDates } from './date-input.js';
 // الصلاحية المطلوبة لكل شاشة.
 const ROUTE_PERM = { assistant: 'ai', sales: 'sales', purchases: 'purchases', returns: 'returns', cash: 'cash', accounts: 'cash', insurance: 'insurance', accounting: 'accounting', stocktake: 'stocktake', reports: 'reports' };
 import { openHelp } from './help.js';
+import { openQuickSearch } from './insights-ui.js';
 import { api } from './api.js';
 import { notifications, onNotification } from './ui.js';
 
@@ -259,9 +260,16 @@ async function boot() {
   enableTableTools();
   window.addEventListener('hashchange', render);
   document.getElementById('help-btn').addEventListener('click', () => openHelp(currentRoute));
+  document.getElementById('search-btn')?.addEventListener('click', () => openQuickSearch({ onItem: currentRoute === 'sales' ? window.__salesAddFromSearch || null : null }));
   document.getElementById('alerts-btn').addEventListener('click', openAlerts);
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'F1') { e.preventDefault(); if (!document.querySelector('dialog[open]')) openHelp(currentRoute); }
+    if (e.key !== 'F1') return;
+    e.preventDefault();
+    if (document.querySelector('dialog[open]')) return;
+    // F1: البحث السريع عن مادة أو فاتورة من أي شاشة. في شاشة البيع تُضاف المادة المختارة إلى الفاتورة. Shift+F1: التعليمات.
+    if (e.shiftKey) return openHelp(currentRoute);
+    if (window.__DEMO__) return openHelp(currentRoute);
+    openQuickSearch({ onItem: currentRoute === 'sales' ? window.__salesAddFromSearch || null : null });
   });
   // بعد كل عملية ناجحة تتغير أرصدة وتواريخ، فتُحدَّث التنبيهات.
   onNotification(() => { if (notifications[0]?.kind === 'success') refreshAlerts(); });

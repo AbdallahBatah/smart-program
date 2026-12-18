@@ -260,7 +260,7 @@ export async function openItemCard(itemId, { onSaved } = {}) {
       h('div', { class: 'fields' },
         field('اسم المادة', name, { width: 'w8', required: true, name: 'name' }),
         field('الضريبة', tax, { required: true, name: 'tax_id' }),
-        field('الاسم العلمي', scientific.el, { width: 'w6', name: 'scientific_id', hint: 'تظهر البدائل تلقائياً للمواد بنفس الاسم العلمي' }),
+        field('الاسم العلمي', scientific.el, { width: 'w6', name: 'scientific_id', hint: 'اختياري. تظهر البدائل تلقائياً للمواد بنفس الاسم العلمي' }),
         field('المورد أو الوكيل', supplier.el, { width: 'w6', name: 'supplier_id' }),
         field('التصنيف', category, { width: 'w6', name: 'category_id' }),
         field('موقع الرف', shelf, { width: 'w6', name: 'shelf_id' }))),
@@ -377,8 +377,17 @@ export async function openItemCard(itemId, { onSaved } = {}) {
   async function save() {
     clearErrors();
     addBarcode();
-    const scientificId = scientific.id();
-    if (scientificId === undefined) return showError('scientific_id', 'الاسم العلمي غير معرّف. اختره من القائمة أو أضفه بزر +');
+    // الاسم العلمي اختياري: فارغ يُحفظ بلا اسم علمي، واسم مكتوب غير معرَّف يُضاف تلقائياً بدل منع الحفظ.
+    let scientificId = scientific.id();
+    if (scientificId === undefined) {
+      try {
+        const created = await api.post('/api/scientific-names', { name: scientific.input.value.trim() });
+        await refreshLookups();
+        scientificId = created.id;
+      } catch (err) {
+        return showError('scientific_id', `تعذر إضافة الاسم العلمي: ${err.message}. امسح الحقل لتحفظ المادة بلا اسم علمي.`);
+      }
+    }
     const supplierId = supplier.id();
     if (supplierId === undefined) return showError('supplier_id', 'المورد غير معرّف. اختره من القائمة أو أضفه بزر +');
 

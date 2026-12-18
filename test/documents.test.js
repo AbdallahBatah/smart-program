@@ -94,12 +94,12 @@ test('فاتورة مشتريات: رقم سند، تشغيلة، تحديث ا�
   assert.equal(loaded.sale_fils, 45860);
   assert.equal(loaded.cost_fils, 35000);
 
-  // سند الإدخال غير ضريبي وله تسلسل مستقل.
+  // سند الإدخال ضريبي كفاتورة المشتريات (ضريبة المادة 4%) وله تسلسل مستقل.
   const stockIn = await call('POST', '/api/purchases', {
     type: 'stock_in', pay_mode: 'cash', lines: [{ item_id: votrex.id, qty: '1', cost_fils: 30000, sale_fils: 43320, expiry: '2029-05-01' }],
   });
   assert.equal(stockIn.body.number, 'IN-000001');
-  assert.equal(stockIn.body.tax_fils, 0);
+  assert.equal(stockIn.body.tax_fils, 1200);
   assert.equal(db.prepare('SELECT qty_base FROM lots WHERE item_id = ? AND sale_fils = 43320').get(votrex.id).qty_base, 3);
 
   assert.equal((await call('GET', '/api/documents?type=purchase')).body.total, 2);
@@ -267,12 +267,41 @@ test('ضريبة السطر في فاتورة المشتريات قابلة لل
     assert.equal(line.tax_fils, Math.round((10000 * other.rate_pct) / 100));
     assert.equal(db.prepare('SELECT tax_id FROM items WHERE id = ?').get(it.id).tax_id, other.id);
     assert.equal(changed.body.total_fils - same.total_fils, line.tax_fils - db.prepare('SELECT tax_fils FROM document_lines WHERE document_id = ?').get(same.id).tax_fils);
-    // الفاتورة التالية بلا تحديد ضريبة تأخذ ضريبة البطاقة الجديدة، وسند الإدخال يبقى غير ضريبي ولا يغيّر البطاقة.
+    // الفاتورة التالية بلا تحديد ضريبة تأخذ ضريبة البطاقة الجديدة، وسند الإدخال يُعامل مثلها: ضريبته تُحفظ على البطاقة.
     const next = (await buy('T3', {})).body;
     assert.equal(db.prepare('SELECT tax_pct FROM document_lines WHERE document_id = ?').get(next.id).tax_pct, other.rate_pct);
     const stockIn = await call('POST', '/api/purchases', { type: 'stock_in', lines: [{ item_id: it.id, qty: '1', cost_fils: 10000, sale_fils: 15000, expiry: '2029-05-01', tax_id: before }] });
     assert.equal(stockIn.status, 200);
-    assert.equal(db.prepare('SELECT tax_id FROM items WHERE id = ?').get(it.id).tax_id, other.id);
+    assert.equal(db.prepare('SELECT tax_id FROM items WHERE id = ?').get(it.id).tax_id, before);
     assert.equal((await buy('T4', { tax_id: 9999 })).status, 400);
+  } finally { await close(); }
+});
+
+test('سند الإدخال ضريبي كفاتورة المشتريات، والمادة تُعرَّف وتُباع بلا اسم علمي، والمتوفر يظهر أولاً في بحث البيع', async () => {
+  const { db, call, item, close } = await start();
+  try {
+    // مادة بلا اسم علمي
+    const it = await item({ scientific_id: null, name: 'ZZZ NoSci Tabs' });
+    assert.equal(db.prepare('SELECT scientific_id FROM items WHERE id = ?').get(it.id).scientific_id, null);
+    const rate = db.prepare('SELECT t.id, t.rate_pct FROM tax_rates t WHERE t.rate_pct > 0 ORDER BY t.rate_pct LIMIT 1').get();
+    const voucher = await call('POST', '/api/purchases', { type: 'stock_in', lines: [{ item_id: it.id, qty: '2', cost_fils: 10000, sale_fils: 15000, expiry: '2029-05-01', tax_id: rate.id }] });
+    assert.equal(voucher.status, 200);
+    const line = db.prepare('SELECT tax_pct, tax_fils, net_fils FROM document_lines WHERE document_id = ?').get(voucher.body.id);
+    assert.equal(line.tax_pct, rate.rate_pct);
+    assert.equal(line.tax_fils, Math.round((20000 * rate.rate_pct) / 100));
+    assert.equal(voucher.body.total_fils, 20000 + line.tax_fils);
+    assert.equal(db.prepare('SELECT tax_id FROM items WHERE id = ?').get(it.id).tax_id, rate.id);
+    // تظهر في البحث وتُباع
+    const found = (await call('GET', '/api/items?q=ZZZ%20NoSci')).body.rows;
+    assert.equal(found.length, 1);
+    assert.equal(found[0].scientific_name, null);
+    const lot = db.prepare('SELECT id FROM lots WHERE item_id = ?').get(it.id).id;
+    assert.equal((await call('POST', '/api/sales', { lines: [{ item_id: it.id, lot_id: lot, qty: '1' }] })).status, 200);
+    // المتوفر أولاً: مادة بلا رصيد اسمها يسبق أبجدياً تأتي بعد المتوفرة
+    const empty = await item({ scientific_id: null, name: 'AAA ZZZ NoSci Empty' });
+    const plain = (await call('GET', '/api/items?q=ZZZ%20NoSci')).body.rows.map((r) => r.id);
+    const first = (await call('GET', '/api/items?q=ZZZ%20NoSci&stock_first=1')).body.rows.map((r) => r.id);
+    assert.deepEqual(plain, [empty.id, it.id]);
+    assert.deepEqual(first, [it.id, empty.id]);
   } finally { await close(); }
 });

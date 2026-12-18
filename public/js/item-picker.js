@@ -4,7 +4,7 @@ import { parseGs1, scanSummary } from './gs1.js';
 
 // حقل بحث عن مادة: يقبل قراءة الباركود (Enter) أو الكتابة بالاسم مع قائمة منسدلة.
 // onPick تستلم المادة كاملة (مع تشغيلاتها وبدائلها).
-export function itemPicker({ placeholder, onPick }) {
+export function itemPicker({ placeholder, onPick, stockFirst = false }) {
   const input = h('input', { type: 'search', placeholder, autocomplete: 'off', 'aria-label': placeholder });
   const list = h('ul', { class: 'picker-list', hidden: true });
   let rows = [];
@@ -49,7 +49,7 @@ export function itemPicker({ placeholder, onPick }) {
   async function search(q) {
     const mine = ++requestId;
     try {
-      const result = await api.get(`/api/items?limit=15&q=${encodeURIComponent(q)}`);
+      const result = await api.get(`/api/items?limit=15${stockFirst ? '&stock_first=1' : ''}&q=${encodeURIComponent(q)}`);
       if (mine !== requestId) return null;
       rows = result.rows;
       active = 0;

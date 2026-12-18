@@ -100,7 +100,7 @@ export async function purchasesPage(view) {
           seg([['bonus', 'بونص'], ['plain', 'عادي']], () => lineKind, (v) => { lineKind = v; lines.forEach((l) => (l.kind = v)); recalc(); })),
         fieldBox('ملاحظات', notes, 'w6'));
       title.textContent = editDoc ? `تعديل ${editDoc.number}` : isPurchase ? 'فاتورة مشتريات جديدة' : 'سند إدخال جديد';
-      taxNote.textContent = isPurchase ? '' : 'سند الإدخال غير ضريبي: لا تُحسب عليه ضريبة.';
+      taxNote.textContent = '';
     }
 
     // السطور
@@ -122,8 +122,8 @@ export async function purchasesPage(view) {
       const disc = input(line.disc, 'w-pct', { 'aria-label': 'نسبة الخصم', placeholder: '0' });
       const sale = input(line.sale, 'w-money', { 'aria-label': 'سعر البيع' });
       const expiry = h('input', { type: 'date', class: 'w-date', 'aria-label': 'تاريخ الانتهاء', disabled: !item.has_expiry && !line.expiry, value: line.expiry });
-      // الضريبة قابلة للتعديل في فاتورة المشتريات، وتُحفظ على بطاقة المادة حسب آخر فاتورة. سند الإدخال غير ضريبي.
-      const taxSel = h('select', { class: 'w-tax', 'aria-label': 'الضريبة', disabled: type !== 'purchase', title: type === 'purchase' ? 'تغيير الضريبة هنا يغيّر ضريبة المادة في بطاقتها' : 'سند الإدخال غير ضريبي' },
+      // الضريبة قابلة للتعديل في فاتورة المشتريات وسند الإدخال، وتُحفظ على بطاقة المادة حسب آخر مستند.
+      const taxSel = h('select', { class: 'w-tax', 'aria-label': 'الضريبة', title: 'تغيير الضريبة هنا يغيّر ضريبة المادة في بطاقتها' },
         ...lookups.taxes.map((t) => h('option', { value: t.id, selected: t.id === line.tax?.id }, `${t.rate_pct}%`)));
       taxSel.addEventListener('change', () => {
         line.tax = lookups.taxes.find((t) => t.id === Number(taxSel.value)) || line.tax;
@@ -180,7 +180,7 @@ export async function purchasesPage(view) {
         const toBoxes = (text) => { const q = parseSaleQty(text); return q ? q.boxes + q.units / perBox : 0; };
         return {
           qty: toBoxes(l.qty), bonus: toBoxes(l.bonus), cost_fils: toFils(l.cost) || 0,
-          discount_pct: Number(l.disc) || 0, discount_kind: l.kind, tax_pct: type === 'purchase' ? l.tax.rate_pct : 0,
+          discount_pct: Number(l.disc) || 0, discount_kind: l.kind, tax_pct: l.tax.rate_pct,
         };
       });
     }
@@ -354,7 +354,7 @@ export async function purchasesPage(view) {
             qty: l.qty_text, bonus: l.bonus_base ? (bonusUnits ? (bonusBoxes + bonusUnits / 1000).toFixed(3) : String(bonusBoxes)) : '',
             cost: fromFils(l.price_fils), disc: l.discount_pct ? String(l.discount_pct) : '', kind: l.discount_kind || 'bonus',
             sale: fromFils(l.sale_fils), saleManual: true, expiry: l.expiry || '',
-            ...(editDoc.type === 'purchase' && lookups.taxes.some((t) => t.rate_pct === l.tax_pct) ? { tax: lookups.taxes.find((t) => t.rate_pct === l.tax_pct) } : {}),
+            ...(lookups.taxes.some((t) => t.rate_pct === l.tax_pct) ? { tax: lookups.taxes.find((t) => t.rate_pct === l.tax_pct) } : {}),
           });
         });
       } catch (err) {

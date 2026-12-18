@@ -247,7 +247,9 @@ export function registerItems(router, db) {
     const sql = `${LIST_SQL} ${clause}`.replaceAll('LIKE :like', "LIKE :like ESCAPE '\\'").replaceAll('LIKE :prefix', "LIKE :prefix ESCAPE '\\'");
 
     const { total } = db.prepare(`SELECT COUNT(*) AS total FROM (${sql})`).get(args);
-    const rows = db.prepare(`${sql} ORDER BY i.name COLLATE NOCASE LIMIT ${limit} OFFSET ${offset}`).all(args).map(withStock);
+    // شاشة البيع: المواد التي لها رصيد أولاً ثم الباقي، وكل مجموعة بالاسم.
+    const order = query.get('stock_first') === '1' ? 'CASE WHEN COALESCE(st.qty_base, 0) > 0 THEN 0 ELSE 1 END, i.name COLLATE NOCASE' : 'i.name COLLATE NOCASE';
+    const rows = db.prepare(`${sql} ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}`).all(args).map(withStock);
     return { total, limit, offset, rows };
   });
 

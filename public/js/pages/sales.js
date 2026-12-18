@@ -54,7 +54,7 @@ export async function salesPage(view) {
   const received = h('input', { type: 'text', inputMode: 'decimal', class: 'num ltr', placeholder: 'المبلغ المستلم' });
   const change = h('b', { class: 'num' }, '—');
   const todayBox = h('div', { class: 'today' });
-  const picker = itemPicker({ placeholder: 'امسح الباركود أو اكتب اسم المادة ثم Enter', onPick: addItem });
+  const picker = itemPicker({ placeholder: 'امسح الباركود أو اكتب اسم المادة ثم Enter', onPick: addItem, stockFirst: true });
 
   const tab = () => tabs[activeTab];
 
@@ -584,6 +584,8 @@ export async function salesPage(view) {
   }
 
   // مادة اختيرت من البحث السريع: تُحمَّل كاملة ثم تُضاف كما لو اختيرت من خانة المواد.
+  // البحث السريع العام (F1) يضيف المادة المختارة إلى هذه الفاتورة ما دامت شاشة البيع مفتوحة.
+  window.__salesAddFromSearch = (row) => addFromSearch(row);
   async function addFromSearch(row) {
     try { await addItem(await api.get(`/api/items/${row.id}`)); } catch (err) { toast(err.message, 'error'); }
   }
@@ -646,7 +648,7 @@ export async function salesPage(view) {
     if (document.querySelector('dialog[open]')) return;
     if (document.getElementById('drawer-root').childElementCount) return;
     if (e.key === 'F2') { e.preventDefault(); picker.focus(); }
-    else if (e.key === 'F3') { e.preventDefault(); openQuickSearch({ onItem: addFromSearch }); }
+    else if (e.key === 'F3') { e.preventDefault(); openQuickSearch({ onItem: addFromSearch }); } // F1 هو الاختصار المعتمد في كل الشاشات، وF3 باقٍ هنا لمن اعتاده
     else if (e.key === 'F4') { e.preventDefault(); openCashSummary(); }
     else if (e.key === 'F6') { e.preventDefault(); checkInteractions(tab().lines.map((l) => l.item.id)); }
     else if (e.key === 'F7') { e.preventDefault(); openPriceCheck(); }
@@ -663,7 +665,7 @@ export async function salesPage(view) {
       h('button', { class: 'btn small', title: 'عرض السعر والرصيد والبدائل بلا إنشاء فاتورة', onclick: openPriceCheck }, 'فحص سعر', h('kbd', {}, 'F7')),
       h('button', { class: 'btn small', title: 'عرض آخر فاتورة بيع والتنقل بين الفواتير بالأسهم', onclick: openLastSale }, 'آخر فاتورة')),
     h('div', { class: 'crud-bar' }, crud.el,
-      h('button', { class: 'btn', type: 'button', title: 'بحث عن مادة أو فاتورة بأي حقل', onclick: () => openQuickSearch({ onItem: addFromSearch }) }, 'بحث سريع', h('kbd', {}, 'F3')),
+      h('button', { class: 'btn', type: 'button', title: 'بحث عن مادة أو فاتورة بأي حقل', onclick: () => openQuickSearch({ onItem: addFromSearch }) }, 'بحث سريع', h('kbd', {}, 'F1')),
       h('button', { class: 'btn', type: 'button', title: 'ملخص حركات الصندوق للوردية: نقدي وذمم وبطاقة وكليك', onclick: () => openCashSummary() }, 'ملخص الصندوق', h('kbd', {}, 'F4')),
       h('button', { class: 'btn', type: 'button', title: 'كشف حركة مادة: ابحث عن المادة ثم اضغط اسمها لترى مبيعاتها وتواريخها وباقي حركاتها', onclick: () => openQuickSearch({ onItem: (row) => openMovements(row), title: 'حركة مادة: ابحث ثم اضغط اسم المادة' }) }, 'حركة مادة'),
       editingNote),

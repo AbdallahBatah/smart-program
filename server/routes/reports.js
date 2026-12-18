@@ -232,10 +232,10 @@ export const REPORTS = {
                  SUM(CASE x.type WHEN 'purchase' THEN x.net WHEN 'purchase_return' THEN -x.net ELSE 0 END) AS purchase_net_fils,
                  SUM(CASE x.type WHEN 'purchase' THEN x.tax WHEN 'purchase_return' THEN -x.tax ELSE 0 END) AS purchase_tax_fils,
                  SUM(CASE x.type WHEN 'sale' THEN x.tax WHEN 'sale_return' THEN -x.tax WHEN 'purchase' THEN -x.tax ELSE x.tax END) AS due_fils
-          FROM (SELECT d.type, l.total_fils AS total, l.net_fils AS net, ${LINE_TAX} AS tax,
+          FROM (SELECT CASE d.type WHEN 'stock_in' THEN 'purchase' ELSE d.type END AS type, l.total_fils AS total, l.net_fils AS net, ${LINE_TAX} AS tax,
                        CASE WHEN d.legacy = 1 AND l.tax_fils = 0 AND d.type IN ('sale','sale_return') THEN COALESCE((SELECT rate_pct FROM tax_rates WHERE id = i.tax_id), 0) ELSE l.tax_pct END AS rate
                 FROM document_lines l JOIN documents d ON d.id = l.document_id JOIN items i ON i.id = l.item_id
-                WHERE d.status = 'posted' AND d.type IN ('sale','sale_return','purchase','purchase_return') AND d.doc_date BETWEEN :from AND :to) x
+                WHERE d.status = 'posted' AND (d.type IN ('sale','sale_return','purchase','purchase_return') OR (d.type = 'stock_in' AND d.legacy = 0 AND d.tax_fils <> 0)) AND d.doc_date BETWEEN :from AND :to) x
           GROUP BY x.rate ORDER BY x.rate`,
   },
   tax_detail: {

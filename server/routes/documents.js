@@ -165,10 +165,10 @@ export function registerDocuments(router, db) {
       if (item.has_expiry && !expiry) throw bad(`السطر ${n}: اكتب تاريخ انتهاء «${item.name}»`);
       const pct = Number(raw.discount_pct) || 0;
       if (pct < 0 || pct > 1000) throw bad(`السطر ${n}: نسبة الخصم غير صحيحة`);
-      // ضريبة السطر تُختار في فاتورة المشتريات، وإن اختلفت عن بطاقة المادة تُحدَّث البطاقة بها (آخر فاتورة هي المرجع).
+      // ضريبة السطر تُختار في فاتورة المشتريات وسند الإدخال، وإن اختلفت عن بطاقة المادة تُحدَّث البطاقة بها (آخر فاتورة هي المرجع).
       let taxPct = item.tax_pct;
       let newTaxId = null;
-      if (type === 'purchase' && raw.tax_id !== undefined && raw.tax_id !== null && Number(raw.tax_id) !== item.tax_id) {
+      if (raw.tax_id !== undefined && raw.tax_id !== null && Number(raw.tax_id) !== item.tax_id) {
         const rate = db.prepare('SELECT id, rate_pct FROM tax_rates WHERE id = ?').get(Number(raw.tax_id));
         if (!rate) throw bad(`السطر ${n}: فئة الضريبة غير معروفة`);
         taxPct = rate.rate_pct;
@@ -178,8 +178,8 @@ export function registerDocuments(router, db) {
         item, perBox, qtyBase, bonusBase, cost, sale, expiry, newTaxId,
         discount_pct: pct,
         discount_kind: raw.discount_kind === 'plain' ? 'plain' : 'bonus',
-        // سند الإدخال غير ضريبي.
-        tax_pct: type === 'purchase' ? taxPct : 0,
+        // سند الإدخال يُعامل كفاتورة المشتريات: تُحسب عليه ضريبة المادة أو ما يُختار في السطر.
+        tax_pct: taxPct,
       };
     });
 
