@@ -248,7 +248,7 @@ export function registerJofotara(router, db, opts = {}) {
       if (!pays.has(p.id)) pays.set(p.id, new Set());
       pays.get(p.id).add(p.method);
     }
-    return all(`SELECT d.id, d.type, d.number, d.doc_date, d.party_name, d.pay_mode, d.total_fils, d.legacy, d.einv_status, d.einv_error
+    return all(`SELECT d.id, d.type, d.number, d.doc_date, d.party_name, d.pay_mode, d.total_fils, d.legacy, d.einv_status, d.einv_error, d.einv_sent_at, d.user_name
                 FROM documents d WHERE ${where} ORDER BY CASE d.type WHEN 'sale' THEN 0 ELSE 1 END, d.id`, ...args).map((d) => {
       const used = pays.has(d.id) ? [...pays.get(d.id)] : [d.pay_mode];
       const state = SENT.includes(d.einv_status) ? (d.legacy ? 'smart' : 'sent')
@@ -267,7 +267,26 @@ export function registerJofotara(router, db, opts = {}) {
     for (const s of ['ready', 'failed', 'sent', 'smart', 'excluded', 'empty']) summary[s] = { count: 0, total_fils: 0 };
     for (const d of docs) { summary[d.state].count += 1; summary[d.state].total_fils += d.total_fils; }
     const parties = all(`SELECT DISTINCT party_name AS name FROM documents WHERE type IN ('sale','sale_return') AND status = 'posted' AND doc_date BETWEEN ? AND ? AND party_name IS NOT NULL AND party_name <> '' ORDER BY 1 LIMIT 1000`, f.from, f.to).map((r) => r.name);
-    return { ready: ready({ ...cfg(), secret: cfg().secret || getSetting(db, 'jofotara_secret_set', '') === '1' }), summary, parties, rows: docs.filter((d) => d.state === 'ready' || d.state === 'failed').slice(0, 300) };
+    // المرحَّلة: إجمالي الفترة، وتفصيل يومي للملخص المطبوع (المرتجع يُطرح من القيمة).
+    const sentDocs = docs.filter((d) => d.state === 'sent' || d.state === 'smart');
+    const signed = (d) => (d.type === 'sale_return' ? -d.total_fils : d.total_fils);
+    const days = new Map();
+    for (const d of sentDocs) {
+      if (!days.has(d.doc_date)) days.set(d.doc_date, { date: d.doc_date, count: 0, total_fils: 0, returns: 0, smart: 0 });
+      const x = days.get(d.doc_date);
+      x.count += 1; x.total_fils += signed(d);
+      if (d.type === 'sale_return') x.returns += 1;
+      if (d.state === 'smart') x.smart += 1;
+    }
+    const c = cfg();
+    return {
+      ready: ready({ ...c, secret: c.secret || getSetting(db, 'jofotara_secret_set', '') === '1' }), summary, parties,
+      rows: docs.filter((d) => d.state === 'ready' || d.state === 'failed').slice(0, 300),
+      sent_total: { count: sentDocs.length, total_fils: sentDocs.reduce((s, d) => s + signed(d), 0) },
+      sent_days: [...days.values()].sort((a, b) => (a.date < b.date ? -1 : 1)),
+      sent_rows: sentDocs.slice(-1000).reverse(),
+      seller: { name: c.name, tin: c.tin, tax_kind: c.taxKind },
+    };
   });
 
   // يرحّل الدفعة التالية (حتى 25 فاتورة) بعد المؤشر. كل فاتورة تُجرَّب مرة واحدة في الجولة، والمرفوضة تبقى بسببها.

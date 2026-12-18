@@ -49,9 +49,13 @@ function paper(doc, format) {
 
 // معاينة ثم طباعة. format: thermal أو a4.
 export function printDocument(doc, format = 'thermal') {
-  const sheet = paper(doc, format);
+  printSheet(paper(doc, format), format);
+}
+
+// معاينة ثم طباعة أي ورقة جاهزة (عنصر .paper).
+export function printSheet(sheet, format = 'a4', title = null) {
   const dialog = h('dialog', { class: 'ask print-preview' },
-    h('h3', {}, format === 'thermal' ? 'معاينة الإيصال الحراري' : 'معاينة صفحة A4'),
+    h('h3', {}, title || (format === 'thermal' ? 'معاينة الإيصال الحراري' : 'معاينة صفحة A4')),
     h('div', { class: 'preview-scroll' }, sheet),
     h('div', { class: 'actions' },
       h('button', {

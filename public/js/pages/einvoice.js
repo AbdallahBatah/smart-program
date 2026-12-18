@@ -3,6 +3,7 @@ import { api } from '../api.js';
 import { h, money, formatDate, formatDateTime, toast, setChildren, confirmDialog } from '../ui.js';
 import { session } from '../auth-ui.js';
 import { openDocument } from './documents.js';
+import { printDocument, printSheet } from '../print.js';
 
 const METHODS = [['cash', 'نقدي'], ['card', 'بطاقة / فيزا'], ['cliq', 'كليك'], ['wallet', 'محفظة'], ['insurance', 'تأمين'], ['credit', 'ذمم']];
 const LABEL = Object.fromEntries(METHODS);
@@ -45,6 +46,32 @@ export async function einvoicePage(view) {
       j.errors?.length ? h('table', { class: 'mini' }, h('tbody', {}, ...j.errors.slice(0, 10).map((x) => h('tr', {}, h('td', { class: 'num' }, x.number || ''), h('td', {}, x.error || ''))))) : null));
   }
 
+  let tab = 'todo';
+  // طباعة فاتورة مرحَّلة: صفحة A4 وعليها رمز QR الراجع من نظام الفوترة.
+  async function printOne(id) {
+    try { printDocument(await api.get(`/api/documents/${id}`), 'a4'); } catch (err) { toast(err.message, 'error'); }
+  }
+  // ملخص المرحَّل في الفترة: العدد والقيمة، ثم تفصيل يومي.
+  function printSummary(d, f) {
+    const s = d.summary;
+    const row = (k, v) => h('div', { class: 'p-row' }, h('span', {}, k), h('span', { class: 'num' }, v));
+    const sheet = h('div', { class: 'paper a4' },
+      h('div', { class: 'p-head' }, h('div', { class: 'p-name' }, d.seller.name || 'الصيدلية'),
+        h('div', {}, 'ملخص الفواتير المرحَّلة إلى نظام الفوترة الوطني'),
+        h('div', {}, `من ${formatDate(f.from)} إلى ${formatDate(f.to)}${f.party ? ` · الحساب: ${f.party}` : ''}`),
+        d.seller.tin ? h('div', {}, `الرقم الضريبي: ${d.seller.tin}`) : null),
+      row('عدد الفواتير المرحَّلة', d.sent_total.count.toLocaleString('en')),
+      row('مرحَّلة من هذا البرنامج', `${s.sent.count.toLocaleString('en')} فاتورة · ${money(s.sent.total_fils)}`),
+      row('مرحَّلة سابقاً من Smart', `${s.smart.count.toLocaleString('en')} فاتورة · ${money(s.smart.total_fils)}`),
+      h('div', { class: 'p-row strong' }, h('span', {}, 'صافي قيمة المرحَّل (بعد طرح المرتجعات)'), h('span', { class: 'num' }, money(d.sent_total.total_fils))),
+      row('غير مرحَّلة بعد (جاهزة + مرفوضة)', `${(s.ready.count + s.failed.count).toLocaleString('en')} فاتورة · ${money(s.ready.total_fils + s.failed.total_fils)}`),
+      h('table', { class: 'p-lines' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'التاريخ'), h('th', {}, 'عدد الفواتير'), h('th', {}, 'منها مرتجعات'), h('th', {}, 'منها من Smart'), h('th', {}, 'القيمة'))),
+        h('tbody', {}, ...d.sent_days.map((x) => h('tr', {}, h('td', { class: 'num' }, formatDate(x.date)), h('td', { class: 'num' }, x.count), h('td', { class: 'num' }, x.returns || ''), h('td', { class: 'num' }, x.smart || ''), h('td', { class: 'num' }, money(x.total_fils)))))),
+      h('div', { class: 'p-foot' }, `طُبع ${formatDateTime(new Date().toISOString())}${session.user?.name ? ` · ${session.user.name}` : ''}`));
+    printSheet(sheet, 'a4', 'ملخص الفواتير المرحَّلة');
+  }
+
   async function show() {
     if (running) return;
     showJob();
@@ -57,6 +84,26 @@ export async function einvoicePage(view) {
     // قائمة الحسابات من فواتير الفترة نفسها.
     const keep = party.value;
     setChildren(party, h('option', { value: '' }, 'كل الحسابات'), ...d.parties.map((n) => h('option', { value: n, selected: n === keep }, n)));
+    draw(d);
+  }
+
+  function sentTable(d) {
+    if (!d.sent_rows.length) return h('p', { class: 'muted' }, 'لا فواتير مرحَّلة في هذه الفترة.');
+    return h('div', {},
+      h('div', { class: 'table-wrap' }, h('table', { 'data-sortable': '', style: 'width:100%' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'الرقم'), h('th', {}, 'النوع'), h('th', {}, 'التاريخ'), h('th', {}, 'الحساب'), h('th', {}, 'الإجمالي'), h('th', {}, 'رُحّلت'), h('th', {}, ''))),
+        h('tbody', {}, ...d.sent_rows.map((r) => h('tr', {},
+          h('td', {}, h('a', { href: '#', onclick: (e) => { e.preventDefault(); openDocument(r.id); } }, r.number)),
+          h('td', {}, r.type === 'sale' ? 'مبيعات' : 'مرتجع مبيعات'),
+          h('td', { class: 'num' }, formatDate(r.doc_date)),
+          h('td', {}, r.party_name || ''),
+          h('td', { class: 'num' }, money(r.total_fils)),
+          h('td', {}, r.state === 'smart' ? h('span', { class: 'tag' }, 'من Smart') : h('span', { class: 'tag ok' }, r.einv_sent_at ? formatDateTime(`${r.einv_sent_at.replace(' ', 'T')}Z`) : 'مرحَّلة')),
+          h('td', {}, h('button', { class: 'btn small', type: 'button', onclick: () => printOne(r.id) }, 'طباعة'))))))),
+      d.sent_total.count > d.sent_rows.length ? h('p', { class: 'muted' }, `تظهر أحدث ${d.sent_rows.length.toLocaleString('en')} فاتورة من ${d.sent_total.count.toLocaleString('en')}. الملخص المطبوع يشمل الكل.`) : null);
+  }
+
+  function draw(d) {
     const s = d.summary;
     const todo = s.ready.count + s.failed.count;
     const sendBtn = h('button', { class: 'btn primary', type: 'button', disabled: !todo || !d.ready, onclick: () => run(todo, s.ready.total_fils + s.failed.total_fils) },
@@ -65,6 +112,7 @@ export async function einvoicePage(view) {
       h('div', { class: 'kpis' },
         kpi('جاهزة للترحيل', s.ready, 'info'),
         kpi('رُفضت سابقاً وتُعاد', s.failed, s.failed.count ? 'warn' : ''),
+        kpi('إجمالي المرحَّلة (صافي)', d.sent_total, 'ok'),
         kpi('مرحَّلة من هذا البرنامج', s.sent),
         kpi('مرحَّلة سابقاً من Smart', s.smart),
         kpi('مستثناة بطريقة الدفع', s.excluded),
@@ -73,6 +121,12 @@ export async function einvoicePage(view) {
       session.mirror ? h('p', { class: 'muted' }, 'أنت على نسخة الويب: الترحيل يُطلب من هنا ويُنفّذه جهاز الصيدلية عند المزامنة القادمة، وتظهر نتيجته في بطاقة «آخر ترحيل» بعد المزامنة التي تليها.') : null,
       h('div', { style: 'display:flex;gap:10px;align-items:center;margin:10px 0' }, sendBtn,
         h('span', { class: 'muted' }, 'المرحَّل سابقاً لا يُرسل ثانية. الإرسال إلى دائرة الضريبة لا يُتراجع عنه.')),
+      h('div', { class: 'tabs', style: 'display:flex;gap:8px;margin:14px 0 8px;flex-wrap:wrap;align-items:center' },
+        h('button', { class: `btn small${tab === 'todo' ? ' primary' : ''}`, type: 'button', onclick: () => { tab = 'todo'; draw(d); } }, `غير المرحَّلة (${todo.toLocaleString('en')})`),
+        h('button', { class: `btn small${tab === 'sent' ? ' primary' : ''}`, type: 'button', onclick: () => { tab = 'sent'; draw(d); } }, `المرحَّلة (${d.sent_total.count.toLocaleString('en')})`),
+        h('span', { style: 'flex:1' }),
+        h('button', { class: 'btn small', type: 'button', disabled: !d.sent_total.count, onclick: () => printSummary(d, filter()) }, 'طباعة ملخص المرحَّلة')),
+      tab === 'sent' ? sentTable(d) : (
       d.rows.length ? h('div', { class: 'table-wrap' }, h('table', { 'data-sortable': '', style: 'width:100%' },
         h('thead', {}, h('tr', {}, h('th', {}, 'الرقم'), h('th', {}, 'النوع'), h('th', {}, 'التاريخ'), h('th', {}, 'الحساب'), h('th', {}, 'الدفع'), h('th', {}, 'الإجمالي'), h('th', {}, 'الحالة'))),
         h('tbody', {}, ...d.rows.map((r) => h('tr', {},
@@ -84,7 +138,7 @@ export async function einvoicePage(view) {
           h('td', { class: 'num' }, money(r.total_fils)),
           h('td', {}, r.state === 'failed' ? h('span', { class: 'tag bad', title: r.einv_error || '' }, `رُفضت: ${(r.einv_error || '').slice(0, 60)}`) : h('span', { class: 'tag info' }, 'جاهزة'))))),
       ), todo > d.rows.length ? h('p', { class: 'muted' }, `تظهر أول ${d.rows.length} فاتورة من ${todo.toLocaleString('en')}.`) : null)
-        : h('p', { class: 'muted' }, 'لا فواتير تنتظر الترحيل بهذه الشروط.'));
+        : h('p', { class: 'muted' }, 'لا فواتير تنتظر الترحيل بهذه الشروط.')));
   }
 
   async function run(count, totalFils) {

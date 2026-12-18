@@ -158,6 +158,13 @@ test('شاشة الفوترة: الترحيل بالجملة حسب التاري
     const again = (await call('POST', '/api/jofotara/batch', { from: day, to: day, methods: ['cash', 'card'] })).body;
     assert.equal(again.tried, 0);
     assert.equal((await call('GET', `/api/jofotara/batch?from=${day}&to=${day}&methods=cash`)).body.summary.sent.count, 2);
+    // قائمة المرحَّلة وملخصها اليومي لشاشة الفوترة.
+    const after = (await call('GET', `/api/jofotara/batch?from=${day}&to=${day}&methods=cash`)).body;
+    assert.equal(after.sent_total.count, after.summary.sent.count + after.summary.smart.count);
+    assert.equal(after.sent_rows.length, after.sent_total.count);
+    assert.equal(after.sent_days.reduce((t, x) => t + x.count, 0), after.sent_total.count);
+    assert.equal(after.sent_rows.filter((r) => r.state === 'sent').length, 2);
+    assert.equal(after.sent_total.total_fils, after.sent_rows.reduce((t, r) => t + r.total_fils, 0));
     assert.equal(card.id > 0, true);
     assert.equal((await call('GET', '/api/jofotara/batch?from=x&to=y&methods=cash')).status, 400);
   } finally { await close(); }
